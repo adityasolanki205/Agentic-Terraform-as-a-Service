@@ -71,10 +71,10 @@ Agentic-Terraform-as-a-Service/
 ├── enterprise_gpt/                              # AGENT 3: EnterpriseGPT (HR Bench SQL + Document RAG)
 │   └── service.py                               # Document classifier, BigQuery bench SQL, ChromaDB RAG & GCS upload
 ├── terraform_starters/                          # Approved Terraform HCL templates (Single Source of Truth)
-│   ├── common/
-│   │   ├── main.tf                              # Google provider & GCS remote backend configuration
-│   │   └── variables.tf                         # Standard project_id & location input variables
 │   └── gcp/
+│       ├── common/
+│       │   ├── main.tf                          # Google provider & GCS remote backend configuration
+│       │   └── variables.tf                     # Standard project_id & location input variables
 │       ├── bigquery_dataset/dataset.tf          # BigQuery Dataset starter template
 │       ├── bigquery_table/table.tf              # BigQuery Table starter template
 │       ├── storage_bucket/bucket.tf             # Cloud Storage Bucket starter template
@@ -118,7 +118,7 @@ Agentic-Terraform-as-a-Service/
 The **TaaS Agent** (`taas_agent`) is a declarative infrastructure assistant built with the **Google Agent Development Kit (ADK)** and **Vertex AI Gemini**. Instead of allowing an LLM to write arbitrary, unverified HCL files or run raw shell commands, the agent operates through a strict **9-stage deterministic lifecycle**:
 
 1. **Requirement Collection:** Collects `project_id`, `location` (default `asia-south2`), `resource_name`, and resource-specific parameters (such as `dataset_id` and optional JSON `schema` for BigQuery tables, or parent `topic` for Pub/Sub subscriptions).
-2. **Template Rendering (`generate_resource_files`):** Copies `main.tf` and `variables.tf` from `terraform_starters/common/` into `artifacts/gcp/` and renders the target resource block from `terraform_starters/gcp/<resource_type>/` into its shared file (`dataset.tf`, `table.tf`, `bucket.tf`, `topic.tf`, or `subscription.tf`).
+2. **Template Rendering (`generate_resource_files`):** Copies `main.tf` and `variables.tf` from `terraform_starters/gcp/common/` into `artifacts/gcp/` and renders the target resource block from `terraform_starters/gcp/<resource_type>/` into its shared file (`dataset.tf`, `table.tf`, `bucket.tf`, `topic.tf`, or `subscription.tf`).
 3. **Pre-Plan Code Review & Customization (`read_artifact_code` / `update_artifact_code`):** Displays the generated HCL before planning. Users can customize labels, retention policies, or lifecycle rules, and `update_artifact_code` automatically validates syntax with `terraform fmt`.
 4. **Live Provider Documentation Lookup (`lookup_terraform_docs`):** Queries official HashiCorp Google Provider documentation on demand without disk caching.
 5. **Remote State Initialization & Plan (`plan_resource`):** Runs `terraform init -reconfigure -backend-config=backend.tfvars` against `gs://<TAAS_STATE_BUCKET>/taas/<project_id>/gcp`, executes `terraform plan -out=tfplan`, and inspects the JSON plan (`terraform show -json tfplan`).
@@ -133,7 +133,7 @@ The **TaaS Agent** (`taas_agent`) is a declarative infrastructure assistant buil
 
 All infrastructure originates from reviewed starter templates in `terraform_starters/`.
 
-#### `terraform_starters/common/main.tf` & `variables.tf`
+#### `terraform_starters/gcp/common/main.tf` & `variables.tf`
 Configures the Google Terraform provider and the remote GCS backend:
 
 ```hcl

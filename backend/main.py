@@ -37,10 +37,13 @@ if not os.getenv("GEMINI_API_KEY"):
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
 
 from taas_agent.tools.tools import (
+    AWS_ARTIFACTS_DIR,
     GCP_ARTIFACTS_DIR,
     REQUESTS_DIR,
     SUPPORTED_RESOURCES,
+    _artifacts_dir_for_provider,
     _dedupe_hcl_blocks,
+    _normalize_aws_region,
     _now,
     _resolve_editor_starter_placeholders,
     _save_record,
@@ -95,6 +98,7 @@ class EnterpriseChatJsonRequest(BaseModel):
 class TaaSChatRequest(BaseModel):
     message: str
     session_id: str = "default"
+    provider: Optional[str] = "gcp"
 
 
 class ArtifactUpdateRequest(BaseModel):
@@ -102,11 +106,13 @@ class ArtifactUpdateRequest(BaseModel):
     code_content: Optional[str] = None
     resource_address: Optional[str] = None
     resource_block: Optional[str] = None
+    provider: Optional[str] = None
 
 
 class PlanRequest(BaseModel):
     request_id: Optional[str] = None
     file_name: Optional[str] = None
+    provider: Optional[str] = None
 
 
 class ApprovePlanRequest(BaseModel):
@@ -114,6 +120,7 @@ class ApprovePlanRequest(BaseModel):
     plan_id: Optional[str] = None
     request_id: Optional[str] = None
     plan_sha256: Optional[str] = None
+    provider: Optional[str] = None
 
 
 class ResourceLifecycleRequest(BaseModel):
@@ -122,6 +129,7 @@ class ResourceLifecycleRequest(BaseModel):
     resource_type: Optional[str] = None
     resource_category: Optional[str] = None
     dataset_id: Optional[str] = None
+    provider: Optional[str] = None
 
 
 class DocLookupRequest(BaseModel):
@@ -196,21 +204,24 @@ TAAS_CHAT_SYSTEM_INSTRUCTION = """
 You are the Terraform-as-a-Service (TaaS) Cloud Infrastructure Assistant.
 Help developers provision, customize, plan, deactivate, and recreate Google Cloud resources.
 
-Supported resources (starter templates in `terraform_starters/`, created artifacts in `artifacts/gcp/`, single remote state in GCS bucket):
-- Google Cloud BigQuery dataset (`gcp.bigquery_dataset`): `dataset.tf`
-- Google Cloud BigQuery table (`gcp.bigquery_table`): `table.tf` (pass `config={"dataset_id": dataset_id, "schema": schema_json}`)
-- Google Cloud Storage bucket (`gcp.storage_bucket`): `bucket.tf`
-- Google Cloud Pub/Sub topic (`gcp.pubsub_topic`): `topic.tf`
-- Google Cloud Pub/Sub subscription (`gcp.pubsub_subscription`): `subscription.tf` (pass `config={"topic": topic_name}`)
-- Google Compute Engine VM (`gcp.compute_instance`): `compute.tf` (optional `config={"machine_type": "e2-micro", "zone": "asia-south2-a"}`)
-- Google Cloud Run Function (2nd Gen Python Hello World) (`gcp.cloud_run_function`): `function.tf` + `function.py`
-- Google Cloud SQL instance (`gcp.cloud_sql_instance`): `sql.tf` (optional `config={"database_version": "POSTGRES_15", "tier": "db-f1-micro"}`)
+Supported resources (starter templates in `terraform_starters/`, created artifacts in `artifacts/<provider>/`, remote state in GCS bucket `taas/<project_id>/<provider>`):
+- GCP:
+  - Google Cloud BigQuery dataset (`gcp.bigquery_dataset`): `dataset.tf`
+  - Google Cloud BigQuery table (`gcp.bigquery_table`): `table.tf` (pass `config={"dataset_id": dataset_id, "schema": schema_json}`)
+  - Google Cloud Storage bucket (`gcp.storage_bucket`): `bucket.tf`
+  - Google Cloud Pub/Sub topic (`gcp.pubsub_topic`): `topic.tf`
+  - Google Cloud Pub/Sub subscription (`gcp.pubsub_subscription`): `subscription.tf` (pass `config={"topic": topic_name}`)
+  - Google Compute Engine VM (`gcp.compute_instance`): `compute.tf` (optional `config={"machine_type": "e2-micro", "zone": "asia-south2-a"}`)
+  - Google Cloud Run Function (2nd Gen Python Hello World) (`gcp.cloud_run_function`): `function.tf` + `function.py`
+  - Google Cloud SQL instance (`gcp.cloud_sql_instance`): `sql.tf` (optional `config={"database_version": "POSTGRES_15", "tier": "db-f1-micro"}`)
+- AWS (uses `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` from environment, remote state in GCS `taas/<project_id>/aws`, default region `ap-south-1`):
+  - AWS EC2 Instance (`aws.ec2_instance`): `ec2.tf` (optional `config={"instance_type": "t3.micro"}`)
 
 WORKFLOW:
 1. CREATE & PLAN:
-   - Collect required parameters (default project_id is `solar-dialect-264808` and default location is `asia-south2` unless specified otherwise).
+   - Collect required parameters (default `project_id` for GCS state is `solar-dialect-264808`; default GCP location is `asia-south2`; default AWS region is `ap-south-1`).
    - For BigQuery tables, ask if the user wants to provide a JSON schema or create without a schema.
-   - Call `generate_resource_files` ONCE to pull from `terraform_starters/` and write the resource block into `artifacts/gcp/<file>.tf` (do NOT also call `update_artifact_code` for the same create request unless customizing attributes later).
+   - Call `generate_resource_files` ONCE to pull from `terraform_starters/` and write the resource block into `artifacts/<provider>/<file>.tf` (do NOT also call `update_artifact_code` for the same create request unless customizing attributes later).
    - If `plan_resource(request_id)` is also called in the same turn (e.g., 1-Click TaaS or when the user asks to create and plan), DO NOT print two separate code blocks. State that the **Terraform Plan is ready**, show the HCL / plan code block **ONLY ONCE** (without `# --- START` / `# --- END` marker comments), and tell the user to use the **Approval Gate (`apply` / `dont apply`)** below to confirm or cancel.
    - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Pre-Plan Code Editor** or click **Plan** when ready.
    - When asked how to configure an attribute (e.g. "how to add tags/labels or lifecycle rules"), call `lookup_terraform_docs` (fetches live docs with zero cache) and suggest the HCL snippet.
@@ -275,16 +286,40 @@ def _get_latest_request_info() -> dict:
             ),
             "plan_output": (latest.get("plan_summary") or "")[:15000],
         }
+    latest_rtype = latest.get("resource_type") or ""
+    latest_provider = latest.get("provider") or SUPPORTED_RESOURCES.get(latest_rtype, {}).get(
+        "provider", "aws" if latest_rtype.startswith("aws.") else "gcp"
+    )
     return {
         "latest_request_id": latest.get("request_id"),
         "latest_status": latest.get("status"),
         "active_file": primary_tf,
+        "active_provider": latest_provider,
         "pending_plan": pending_plan,
         "pending_approval": pending_plan,
     }
 
 
-def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Optional[str]]:
+def _infer_provider(
+    file_name: Optional[str] = None,
+    resource_type: Optional[str] = None,
+    resource_category: Optional[str] = None,
+    explicit: Optional[str] = None,
+) -> str:
+    """Resolve cloud provider ('gcp' or 'aws') from explicit param or resource/file cues."""
+    if file_name and Path(file_name.strip()).name == "ec2.tf":
+        return "aws"
+    if resource_category and resource_category.strip().lower() in ("ec2_instance", "ec2"):
+        return "aws"
+    if resource_type and resource_type.strip().lower().startswith("aws"):
+        return "aws"
+    clean = (explicit or "").strip().lower()
+    return "aws" if clean == "aws" else "gcp"
+
+
+def _ensure_request_record_for_file(
+    file_name: str, provider: Optional[str] = None
+) -> tuple[Optional[str], Optional[str]]:
     """Ensure a valid request record in `.taas/requests` exists for the selected right-panel file.
 
     Returns:
@@ -301,26 +336,32 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
         "compute.tf": "gcp.compute_instance",
         "function.tf": "gcp.cloud_run_function",
         "sql.tf": "gcp.cloud_sql_instance",
+        "ec2.tf": "aws.ec2_instance",
     }
     rtype = file_to_rtype.get(target_file)
     if not rtype:
         return None, (
             f"'{file_name}' is a shared configuration file, not a resource file. "
-            "Select a resource file (e.g. compute.tf, function.tf, sql.tf, bucket.tf) or use 1-Click TaaS."
+            "Select a resource file (e.g. ec2.tf, compute.tf, function.tf, sql.tf, bucket.tf) or use 1-Click TaaS."
         )
 
-    tf_path = GCP_ARTIFACTS_DIR / target_file
+    prov = SUPPORTED_RESOURCES.get(rtype, {}).get("provider", _infer_provider(file_name=target_file, explicit=provider))
+    artifacts_dir = _artifacts_dir_for_provider(prov)
+    tf_path = artifacts_dir / target_file
     if not tf_path.is_file():
         return None, (
-            f"No generated resource found in 'artifacts/gcp/{target_file}' yet "
+            f"No generated resource found in 'artifacts/{prov}/{target_file}' yet "
             "(you are viewing the starter template). Edit a concrete resource name & save, "
             "or create one via 1-Click TaaS / Chat first."
         )
 
     project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808").strip()
-    location = os.getenv("TAAS_DEFAULT_REGION", "asia-south2").strip()
-    if location.lower() == "global":
-        location = "asia-south2"
+    if prov == "aws":
+        location = _normalize_aws_region(os.getenv("AWS_DEFAULT_REGION") or "ap-south-1")
+    else:
+        location = os.getenv("TAAS_DEFAULT_REGION", "asia-south2").strip()
+        if location.lower() == "global":
+            location = "asia-south2"
 
     raw_text = tf_path.read_text(encoding="utf-8")
     text = _resolve_editor_starter_placeholders(target_file, raw_text, project_id, location)
@@ -329,7 +370,7 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
         tf_path.write_text(text, encoding="utf-8")
 
     # 1. Check if the user commented out an active resource block in this file (e.g. via Ctrl + /)
-    active_list = list_taas_resources(project_id=project_id, include_deactivated=False).get("resources", [])
+    active_list = list_taas_resources(project_id=project_id, include_deactivated=False, provider=prov).get("resources", [])
     active_names_in_cat = {
         r.get("resource_name"): r for r in active_list if r.get("resource_type") == rtype
     }
@@ -351,12 +392,13 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
             record = {
                 "request_id": req_id,
                 "action": "DEACTIVATE",
+                "provider": prov,
                 "resource_type": rtype,
                 "resource_name": matched_res_name,
                 "project_id": project_id,
                 "location": active_names_in_cat[matched_res_name].get("location") or location,
                 "resource_config": {},
-                "artifact_directory": str(GCP_ARTIFACTS_DIR.resolve()),
+                "artifact_directory": str(artifacts_dir.resolve()),
                 "primary_tf_file": str(tf_path.resolve()),
                 "expected_address": expected_address,
                 "tf_resource_name": c_tf_name,
@@ -385,7 +427,7 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
     ]
     if not matches:
         return None, (
-            f"No concrete resource block found in 'artifacts/gcp/{target_file}'. "
+            f"No concrete resource block found in 'artifacts/{prov}/{target_file}'. "
             "Rename the starter resource block from \"requested\" (and replace placeholders) or use 1-Click TaaS."
         )
 
@@ -406,10 +448,10 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
     next_res = re.search(r'^\s*resource\s+"', text[target_match.end() :], re.MULTILINE)
     block_slice = text[target_match.start() : target_match.end() + next_res.start()] if next_res else text[target_match.start() :]
 
-    name_match = re.search(r'(?:name|dataset_id|table_id)\s*=\s*"([^"]+)"', block_slice)
+    name_match = re.search(r'(?:Name|name|dataset_id|table_id)\s*=\s*"([^"]+)"', block_slice)
     cloud_name = name_match.group(1) if name_match else tf_name
 
-    loc_match = re.search(r'^\s*(?:zone|region|location)\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
+    loc_match = re.search(r'^\s*(?:zone|region|aws_region|location)\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
     block_location = loc_match.group(1) if loc_match else location
 
     # Reuse existing ARTIFACTS_READY record if it already points to this exact address & file
@@ -418,6 +460,7 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
         info.get("latest_request_id")
         and info.get("latest_status") == "ARTIFACTS_READY"
         and info.get("active_file") == target_file
+        and info.get("active_provider") == prov
     ):
         return info["latest_request_id"], None
 
@@ -425,12 +468,13 @@ def _ensure_request_record_for_file(file_name: str) -> tuple[Optional[str], Opti
     record = {
         "request_id": request_id,
         "action": "CREATE",
+        "provider": prov,
         "resource_type": rtype,
         "resource_name": cloud_name,
         "project_id": project_id,
         "location": block_location,
         "resource_config": {},
-        "artifact_directory": str(GCP_ARTIFACTS_DIR.resolve()),
+        "artifact_directory": str(artifacts_dir.resolve()),
         "primary_tf_file": str(tf_path.resolve()),
         "expected_address": expected_address,
         "tf_resource_name": tf_name,
@@ -501,11 +545,13 @@ def taas_chat(req: TaaSChatRequest):
         if response is None:
             raise last_err or RuntimeError("All Gemini model endpoints failed.")
 
-        artifacts_data = read_artifact_code()
         req_info = _get_latest_request_info()
+        prov = req_info.get("active_provider") or _infer_provider(explicit=req.provider)
+        artifacts_data = read_artifact_code(provider=prov)
 
         return {
             "status": "SUCCESS",
+            "provider": prov,
             "response": response.text or "Operation completed.",
             "files": artifacts_data.get("file_details", {}),
             "raw_files": artifacts_data.get("files", {}),
@@ -519,17 +565,19 @@ def taas_chat(req: TaaSChatRequest):
 
 
 @app.get("/api/taas/artifacts")
-def get_artifacts(file_name: Optional[str] = None, sync: bool = False):
+def get_artifacts(file_name: Optional[str] = None, sync: bool = False, provider: str = "gcp"):
+    prov = _infer_provider(file_name=file_name, explicit=provider)
     sync_info = {}
     if sync:
         try:
-            sync_info = sync_terraform_state()
+            sync_info = sync_terraform_state(provider=prov)
         except Exception as exc:
             sync_info = {"status": "SYNC_WARNING", "message": str(exc)}
-    res = read_artifact_code(file_name=file_name)
+    res = read_artifact_code(file_name=file_name, provider=prov)
     req_info = _get_latest_request_info()
     return {
         **res,
+        "provider": prov,
         "files": res.get("file_details", {}),
         "raw_files": res.get("files", {}),
         "sync_result": sync_info,
@@ -539,12 +587,14 @@ def get_artifacts(file_name: Optional[str] = None, sync: bool = False):
 
 @app.post("/api/taas/sync")
 @app.get("/api/taas/sync")
-def trigger_state_sync(project_id: Optional[str] = None):
-    sync_res = sync_terraform_state(project_id=project_id)
-    res = read_artifact_code()
+def trigger_state_sync(project_id: Optional[str] = None, provider: str = "gcp"):
+    prov = _infer_provider(explicit=provider)
+    sync_res = sync_terraform_state(project_id=project_id, provider=prov)
+    res = read_artifact_code(provider=prov)
     req_info = _get_latest_request_info()
     return {
         **res,
+        "provider": prov,
         "files": res.get("file_details", {}),
         "raw_files": res.get("files", {}),
         "sync_result": sync_res,
@@ -555,16 +605,19 @@ def trigger_state_sync(project_id: Optional[str] = None):
 @app.post("/api/taas/artifacts/update")
 @app.put("/api/taas/artifacts")
 def save_artifact(req: ArtifactUpdateRequest):
+    prov = _infer_provider(file_name=req.file_name, explicit=req.provider)
     res = update_artifact_code(
         file_name=req.file_name,
         code_content=req.code_content,
         resource_address=req.resource_address,
         resource_block=req.resource_block,
+        provider=prov,
     )
-    all_data = read_artifact_code()
+    all_data = read_artifact_code(provider=prov)
     req_info = _get_latest_request_info()
     return {
         **res,
+        "provider": prov,
         "files": all_data.get("file_details", {}),
         "raw_files": all_data.get("files", {}),
         **req_info,
@@ -575,9 +628,10 @@ def save_artifact(req: ArtifactUpdateRequest):
 def trigger_plan(req: Optional[PlanRequest] = None):
     request_id = req.request_id if req and req.request_id else None
     file_name = req.file_name if req and req.file_name else "bucket.tf"
+    prov = _infer_provider(file_name=file_name, explicit=req.provider if req else None)
     resolve_err = None
     if not request_id:
-        request_id, resolve_err = _ensure_request_record_for_file(file_name)
+        request_id, resolve_err = _ensure_request_record_for_file(file_name, provider=prov)
     if not request_id:
         return {
             "status": "ERROR",
@@ -598,14 +652,16 @@ def trigger_plan(req: Optional[PlanRequest] = None):
     }
 
 
-def _run_post_decision_sync() -> dict:
-    """Sync local artifacts/gcp/*.tf and registry with remote GCS state after approve/cancel."""
+def _run_post_decision_sync(provider: str = "gcp") -> dict:
+    """Sync local artifacts/<provider>/*.tf and registry with remote GCS state after approve/cancel."""
+    prov = _infer_provider(explicit=provider)
     try:
-        sync_res = sync_terraform_state()
+        sync_res = sync_terraform_state(provider=prov)
     except Exception as exc:
         sync_res = {"status": "SYNC_WARNING", "message": str(exc)}
-    artifacts = read_artifact_code()
+    artifacts = read_artifact_code(provider=prov)
     return {
+        "provider": prov,
         "sync_result": sync_res,
         "files": artifacts.get("file_details", {}),
         "raw_files": artifacts.get("files", {}),
@@ -623,13 +679,18 @@ async def trigger_apply(req: ApprovePlanRequest):
     if not request_id:
         return {"status": "ERROR", "message": "No pending plan found to approve."}
 
+    prov = _infer_provider(
+        resource_type=pending.get("resource_type") if pending.get("request_id") == request_id else None,
+        explicit=req.provider or info.get("active_provider"),
+    )
+
     apply_res = apply_resource(
         request_id=request_id,
         plan_sha256=plan_sha256,
         confirmation=req.decision,
     )
     if req.decision == "dont apply":
-        sync_payload = _run_post_decision_sync()
+        sync_payload = _run_post_decision_sync(provider=prov)
         return {
             "status": "CANCELLED",
             "plan_id": request_id,
@@ -638,7 +699,7 @@ async def trigger_apply(req: ApprovePlanRequest):
         }
 
     if apply_res.get("status") not in ("APPLIED", "DEACTIVATED"):
-        sync_payload = _run_post_decision_sync()
+        sync_payload = _run_post_decision_sync(provider=prov)
         return {
             "status": apply_res.get("status", "ERROR"),
             "plan_id": request_id,
@@ -648,7 +709,7 @@ async def trigger_apply(req: ApprovePlanRequest):
         }
 
     verify_res = await verify_resource(request_id=request_id)
-    sync_payload = _run_post_decision_sync()
+    sync_payload = _run_post_decision_sync(provider=prov)
     return {
         "status": "SUCCESS",
         "plan_id": request_id,
@@ -661,13 +722,16 @@ async def trigger_apply(req: ApprovePlanRequest):
 
 
 @app.get("/api/taas/resources")
-def get_resources(project_id: Optional[str] = None, sync: bool = False):
+def get_resources(
+    project_id: Optional[str] = None, sync: bool = False, provider: Optional[str] = None
+):
+    prov_filter = provider.strip().lower() if provider else None
     if sync:
         try:
-            sync_terraform_state(project_id=project_id)
+            sync_terraform_state(project_id=project_id, provider=prov_filter or "all")
         except Exception as exc:
             print(f"[TaaS][Resources Sync Warn] {exc}")
-    raw = list_taas_resources(project_id=project_id, include_deactivated=True)
+    raw = list_taas_resources(project_id=project_id, include_deactivated=True, provider=prov_filter)
     items = raw.get("resources", [])
     active_by_cat: dict[str, list] = {
         "storage_bucket": [],
@@ -678,6 +742,7 @@ def get_resources(project_id: Optional[str] = None, sync: bool = False):
         "cloud_sql_instance": [],
         "pubsub_topic": [],
         "pubsub_subscription": [],
+        "ec2_instance": [],
     }
     deactivated_by_cat: dict[str, list] = {
         "storage_bucket": [],
@@ -688,17 +753,20 @@ def get_resources(project_id: Optional[str] = None, sync: bool = False):
         "cloud_sql_instance": [],
         "pubsub_topic": [],
         "pubsub_subscription": [],
+        "ec2_instance": [],
     }
     active_count = 0
 
     for item in items:
         rtype = item.get("resource_type", "")
-        short_cat = rtype.replace("gcp.", "")
+        short_cat = rtype.split(".", 1)[-1]
         entry = {
             "project_id": item.get("project_id"),
+            "provider": item.get("provider", "gcp"),
             "resource_type": rtype,
             "cloud_name": item.get("resource_name"),
             "tf_name": item.get("resource_name"),
+            "location": item.get("location"),
             "dataset_id": item.get("dataset_id"),
             "address": f"{rtype} ({item.get('resource_name')})",
             "status": item.get("status"),
@@ -712,6 +780,7 @@ def get_resources(project_id: Optional[str] = None, sync: bool = False):
 
     return {
         "status": "SUCCESS",
+        "provider": prov_filter or "all",
         "active": active_by_cat,
         "deactivated": deactivated_by_cat,
         "active_count": active_count,
@@ -723,17 +792,25 @@ def get_resources(project_id: Optional[str] = None, sync: bool = False):
 @app.post("/api/taas/deactivate")
 def trigger_deactivate(req: ResourceLifecycleRequest):
     project_id = req.project_id or os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808")
-    rtype = req.resource_type or (f"gcp.{req.resource_category}" if req.resource_category else "gcp.storage_bucket")
+    prov = _infer_provider(
+        resource_type=req.resource_type,
+        resource_category=req.resource_category,
+        explicit=req.provider,
+    )
+    rtype = req.resource_type or (
+        f"{prov}.{req.resource_category}" if req.resource_category else "gcp.storage_bucket"
+    )
     res = plan_deactivate_resource(
         project_id=project_id,
         resource_name=req.resource_name,
         resource_type=rtype,
         dataset_id=req.dataset_id,
     )
-    artifacts_data = read_artifact_code()
+    artifacts_data = read_artifact_code(provider=prov)
     req_info = _get_latest_request_info()
     return {
         **res,
+        "provider": prov,
         "files": artifacts_data.get("file_details", {}),
         **req_info,
     }
@@ -743,17 +820,25 @@ def trigger_deactivate(req: ResourceLifecycleRequest):
 @app.post("/api/taas/recreate")
 def trigger_recreate(req: ResourceLifecycleRequest):
     project_id = req.project_id or os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808")
-    rtype = req.resource_type or (f"gcp.{req.resource_category}" if req.resource_category else "gcp.storage_bucket")
+    prov = _infer_provider(
+        resource_type=req.resource_type,
+        resource_category=req.resource_category,
+        explicit=req.provider,
+    )
+    rtype = req.resource_type or (
+        f"{prov}.{req.resource_category}" if req.resource_category else "gcp.storage_bucket"
+    )
     res = plan_recreate_resource(
         project_id=project_id,
         resource_name=req.resource_name,
         resource_type=rtype,
         dataset_id=req.dataset_id,
     )
-    artifacts_data = read_artifact_code()
+    artifacts_data = read_artifact_code(provider=prov)
     req_info = _get_latest_request_info()
     return {
         **res,
+        "provider": prov,
         "files": artifacts_data.get("file_details", {}),
         **req_info,
     }

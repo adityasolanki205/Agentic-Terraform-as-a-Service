@@ -70,12 +70,22 @@ echo "  ✓ Python dependencies installed."
 echo "[3/4] Configuring Environment Variables..."
 CURRENT_PROJECT="$(gcloud config get-value project 2>/dev/null || echo '')"
 
+# Preserve any existing AWS keys from current shell or existing .env
+if [ -f ".env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env || true
+    set +a
+fi
+
 export GOOGLE_GENAI_USE_VERTEXAI="TRUE"
 export GOOGLE_CLOUD_PROJECT="${GOOGLE_CLOUD_PROJECT:-$CURRENT_PROJECT}"
 export GOOGLE_CLOUD_LOCATION="global"
 export TAAS_DEFAULT_REGION="asia-south2"
 export TAAS_STATE_BUCKET="${TAAS_STATE_BUCKET:-terraform-implementation}"
 export TAAS_MODEL="${TAAS_MODEL:-gemini-3.5-flash-lite}"
+export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-ap-south-1}"
+export TAAS_AWS_DEFAULT_REGION="${TAAS_AWS_DEFAULT_REGION:-$AWS_DEFAULT_REGION}"
 
 # Write to .env for persistence
 cat <<EOF > .env
@@ -85,12 +95,29 @@ GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION}
 TAAS_DEFAULT_REGION=${TAAS_DEFAULT_REGION}
 TAAS_STATE_BUCKET=${TAAS_STATE_BUCKET}
 TAAS_MODEL=${TAAS_MODEL}
+AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
+TAAS_AWS_DEFAULT_REGION=${TAAS_AWS_DEFAULT_REGION}
 EOF
+
+if [ -n "${AWS_ACCESS_KEY_ID:-}" ]; then
+    echo "AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}" >> .env
+else
+    echo "# AWS_ACCESS_KEY_ID=AKIA..." >> .env
+fi
+if [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+    echo "AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}" >> .env
+else
+    echo "# AWS_SECRET_ACCESS_KEY=..." >> .env
+fi
+if [ -n "${AWS_SESSION_TOKEN:-}" ]; then
+    echo "AWS_SESSION_TOKEN=${AWS_SESSION_TOKEN}" >> .env
+fi
 
 echo "  • GOOGLE_CLOUD_PROJECT   : ${GOOGLE_CLOUD_PROJECT}"
 echo "  • GOOGLE_CLOUD_LOCATION  : ${GOOGLE_CLOUD_LOCATION}"
 echo "  • TAAS_STATE_BUCKET      : ${TAAS_STATE_BUCKET}"
 echo "  • TAAS_MODEL             : ${TAAS_MODEL}"
+echo "  • AWS_DEFAULT_REGION     : ${AWS_DEFAULT_REGION}"
 echo "  ✓ Variables configured and saved to .env"
 
 # 4. Finish

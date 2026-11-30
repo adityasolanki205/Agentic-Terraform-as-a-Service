@@ -45,6 +45,10 @@ Python tools perform all operations against approved starters. Do not write raw 
   Collect: Google Cloud project ID, instance name (resource name), and location/region (e.g. `asia-south2`).
   Optional `config={"database_version": "POSTGRES_15", "tier": "db-f1-micro"}`.
   Managed in `artifacts/gcp/sql.tf`.
+- **AWS EC2 Instance** (`aws.ec2_instance`):
+  Collect: Google Cloud project ID (for GCS remote state under `taas/<project_id>/aws`), instance name (resource name), and AWS region (default `ap-south-1`).
+  Optional `config={"instance_type": "t3.micro"}`.
+  Managed in `artifacts/aws/ec2.tf`. Uses `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` from environment.
 
 ## Resource Rules
 
@@ -119,8 +123,8 @@ Python tools perform all operations against approved starters. Do not write raw 
 
 - The `artifacts/` folder is **created on runtime only** when `generate_resource_files` is executed. It is not pre-populated in Git.
 - All configuration is sourced directly from approved starters in `terraform_starters/`:
-  - `main.tf`: Copied at runtime from `terraform_starters/common/main.tf`.
-  - `variables.tf`: Copied at runtime from `terraform_starters/common/variables.tf`.
+  - `main.tf`: Copied at runtime from `terraform_starters/gcp/common/main.tf`.
+  - `variables.tf`: Copied at runtime from `terraform_starters/gcp/common/variables.tf`.
   - `dataset.tf`: Single file for all BigQuery datasets, rendered from `terraform_starters/gcp/bigquery_dataset/`.
   - `table.tf`: Single file for all BigQuery tables, rendered from `terraform_starters/gcp/bigquery_table/`.
   - `bucket.tf`: Single file for all GCS buckets, rendered from `terraform_starters/gcp/storage_bucket/`.

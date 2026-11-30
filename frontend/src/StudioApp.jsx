@@ -321,7 +321,7 @@ provider "google" {
   project = var.project_id
 }`,
     source: 'terraform_starters',
-    source_path: 'terraform_starters/common/main.tf',
+    source_path: 'terraform_starters/gcp/common/main.tf',
     is_artifact: false
   },
   'variables.tf': {
@@ -346,7 +346,7 @@ variable "location" {
   default     = "asia-south2"
 }`,
     source: 'terraform_starters',
-    source_path: 'terraform_starters/common/variables.tf',
+    source_path: 'terraform_starters/gcp/common/variables.tf',
     is_artifact: false
   }
 }
@@ -366,15 +366,137 @@ const ARTIFACT_FILE_LIST = [
 ]
 
 const CATEGORY_METADATA = {
-  storage_bucket: { label: 'Cloud Storage Buckets', file: 'bucket.tf', icon: Cloud },
-  bigquery_dataset: { label: 'BigQuery Datasets', file: 'dataset.tf', icon: Database },
-  bigquery_table: { label: 'BigQuery Tables', file: 'table.tf', icon: Database },
-  compute_instance: { label: 'Compute Engine VMs', file: 'compute.tf', icon: Cpu },
-  cloud_run_function: { label: 'Cloud Run Functions', file: 'function.tf', icon: Zap },
-  cloud_sql_instance: { label: 'Cloud SQL Instances', file: 'sql.tf', icon: Database },
-  pubsub_topic: { label: 'Pub/Sub Topics', file: 'topic.tf', icon: Server },
-  pubsub_subscription: { label: 'Pub/Sub Subscriptions', file: 'subscription.tf', icon: Server }
+  storage_bucket: { label: 'Cloud Storage Buckets', file: 'bucket.tf', icon: Cloud, provider: 'gcp' },
+  bigquery_dataset: { label: 'BigQuery Datasets', file: 'dataset.tf', icon: Database, provider: 'gcp' },
+  bigquery_table: { label: 'BigQuery Tables', file: 'table.tf', icon: Database, provider: 'gcp' },
+  compute_instance: { label: 'Compute Engine VMs', file: 'compute.tf', icon: Cpu, provider: 'gcp' },
+  cloud_run_function: { label: 'Cloud Run Functions', file: 'function.tf', icon: Zap, provider: 'gcp' },
+  cloud_sql_instance: { label: 'Cloud SQL Instances', file: 'sql.tf', icon: Database, provider: 'gcp' },
+  pubsub_topic: { label: 'Pub/Sub Topics', file: 'topic.tf', icon: Server, provider: 'gcp' },
+  pubsub_subscription: { label: 'Pub/Sub Subscriptions', file: 'subscription.tf', icon: Server, provider: 'gcp' },
+  ec2_instance: { label: 'EC2 Instances', file: 'ec2.tf', icon: Cpu, provider: 'aws' }
 }
+
+const AWS_DEFAULT_STARTER_FILES = {
+  'ec2.tf': {
+    content: `# AWS EC2 instance resource template (Amazon Linux 2023).
+resource "aws_instance" "requested" {
+  ami                         = data.aws_ami.al2023.id
+  instance_type               = lookup(var.resource_config, "instance_type", "t3.micro")
+  associate_public_ip_address = true
+
+  tags = {
+    Name      = var.resource_config["instance_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    starter_content: `# AWS EC2 instance resource template (Amazon Linux 2023).
+resource "aws_instance" "requested" {
+  ami                         = data.aws_ami.al2023.id
+  instance_type               = lookup(var.resource_config, "instance_type", "t3.micro")
+  associate_public_ip_address = true
+
+  tags = {
+    Name      = var.resource_config["instance_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/ec2_instance/ec2.tf',
+    is_artifact: false
+  },
+  'main.tf': {
+    content: `terraform {
+  required_version = ">= 1.5.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+
+  backend "gcs" {}
+}
+
+provider "aws" {
+  region = var.aws_region
+}
+
+data "aws_ami" "al2023" {
+  most_recent = true
+  owners      = ["amazon"]
+
+  filter {
+    name   = "name"
+    values = ["al2023-ami-2023*-x86_64"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}`,
+    starter_content: `terraform {
+  required_version = ">= 1.5.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+  backend "gcs" {}
+}
+
+provider "aws" {
+  region = var.aws_region
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/common/main.tf',
+    is_artifact: false
+  },
+  'variables.tf': {
+    content: `variable "aws_region" {
+  description = "AWS region explicitly provided for this request (default: ap-south-1)."
+  type        = string
+  default     = "ap-south-1"
+}`,
+    starter_content: `variable "aws_region" {
+  description = "AWS region explicitly provided for this request (default: ap-south-1)."
+  type        = string
+  default     = "ap-south-1"
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/common/variables.tf',
+    is_artifact: false
+  }
+}
+
+const AWS_ARTIFACT_FILE_LIST = [
+  { name: 'ec2.tf', label: 'ec2.tf', desc: 'AWS EC2 Instances' },
+  { name: 'main.tf', label: 'main.tf', desc: 'AWS Provider & GCS Backend' },
+  { name: 'variables.tf', label: 'variables.tf', desc: 'AWS Input Variables' }
+]
+
+const AWS_UMBRELLA_CATALOG = [
+  {
+    id: 'compute',
+    label: 'Compute',
+    icon: Cpu,
+    items: [
+      {
+        id: 'ec2_instance',
+        label: 'EC2 Instance',
+        defaultFile: 'ec2.tf',
+        userTrigger: 'Create an AWS EC2 Instance',
+        assistantAsk:
+          'What would you like the **EC2 Instance** to be named (`Name` tag), which **AWS region** (default `ap-south-1`), and which **instance type** (default `t3.micro`)?',
+        buildAgentPrompt: (reply) =>
+          `Create an AWS EC2 instance (aws.ec2_instance) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 and instance_type t3.micro if not specified). Use generate_resource_files once for ec2.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+      }
+    ]
+  }
+]
 
 
 
@@ -520,6 +642,7 @@ export default function StudioApp() {
   const [passwordInput, setPasswordInput] = useState('')
   const [loginError, setLoginError] = useState('')
   const [selectedService, setSelectedService] = useState('taas')
+  const [selectedCloud, setSelectedCloud] = useState('gcp')
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const dropdownRef = useRef(null)
 
@@ -679,16 +802,18 @@ export default function StudioApp() {
     }
   }
 
-  const normalizeBackendFiles = (incomingFiles, rawFiles = {}) => {
-    const merged = { ...DEFAULT_STARTER_FILES }
+  const normalizeBackendFiles = (incomingFiles, rawFiles = {}, provider = selectedCloud) => {
+    const isAws = provider === 'aws'
+    const baseStarters = isAws ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
+    const merged = { ...baseStarters }
     if (incomingFiles && typeof incomingFiles === 'object') {
       Object.entries(incomingFiles).forEach(([fname, val]) => {
         if (typeof val === 'string') {
           merged[fname] = {
             ...(merged[fname] || {}),
             content: val,
-            source: 'artifacts/gcp',
-            source_path: `artifacts/gcp/${fname}`,
+            source: `artifacts/${provider}`,
+            source_path: `artifacts/${provider}/${fname}`,
             is_artifact: true
           }
         } else if (val && typeof val === 'object') {
@@ -710,12 +835,13 @@ export default function StudioApp() {
     return merged
   }
 
-  const fetchTaasArtifacts = async (preferredFile = null, forceSync = false) => {
+  const fetchTaasArtifacts = async (preferredFile = null, forceSync = false, providerOverride = null) => {
+    const prov = providerOverride || selectedCloud
     try {
       const res = await axios.get(`${API_BASE}/api/taas/artifacts`, {
-        params: forceSync ? { sync: true } : {}
+        params: forceSync ? { sync: true, provider: prov } : { provider: prov }
       })
-      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files)
+      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files, prov)
       setArtifactFiles(merged)
       const targetFile = preferredFile || selectedFile
       if (merged[targetFile] && (!editorDirty || forceSync)) {
@@ -732,11 +858,12 @@ export default function StudioApp() {
     }
   }
 
-  const fetchTaasResources = async (forceSync = false) => {
+  const fetchTaasResources = async (forceSync = false, providerOverride = null) => {
+    const prov = providerOverride || selectedCloud
     setLoadingResources(true)
     try {
       const res = await axios.get(`${API_BASE}/api/taas/resources`, {
-        params: forceSync ? { sync: true } : {}
+        params: forceSync ? { sync: true, provider: prov } : { provider: prov }
       })
       setTaasResources(res.data)
     } catch (err) {
@@ -746,13 +873,32 @@ export default function StudioApp() {
     }
   }
 
-  const handleSyncTerraformState = async (preferredFile = null) => {
+  const handleSelectCloudProvider = async (nextCloud) => {
+    if (nextCloud === selectedCloud) return
+    const defaultFile = nextCloud === 'aws' ? 'ec2.tf' : 'bucket.tf'
+    const baseStarters = nextCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
+    setSelectedCloud(nextCloud)
+    setOpenUmbrella(nextCloud === 'aws' ? 'compute' : 'data')
+    setPendingOneClickItem(null)
+    setArtifactFiles(baseStarters)
+    setSelectedFile(defaultFile)
+    setEditorContent(baseStarters[defaultFile]?.content || '')
+    setEditorDirty(false)
+    setEditorStatusMsg('')
+    await fetchTaasArtifacts(defaultFile, false, nextCloud)
+    await fetchTaasResources(false, nextCloud)
+  }
+
+  const handleSyncTerraformState = async (preferredFile = null, providerOverride = null) => {
+    const prov = providerOverride || selectedCloud
     const targetFile = preferredFile || selectedFile
     setLoadingResources(true)
     setEditorStatusMsg('Syncing remote GCS Terraform state & HCL artifacts...')
     try {
-      const res = await axios.post(`${API_BASE}/api/taas/sync`)
-      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files)
+      const res = await axios.post(`${API_BASE}/api/taas/sync`, null, {
+        params: { provider: prov }
+      })
+      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files, prov)
       setArtifactFiles(merged)
       if (merged[targetFile]) {
         setEditorContent(merged[targetFile].content)
@@ -761,7 +907,7 @@ export default function StudioApp() {
       if (res.data.resources) {
         setTaasResources(res.data.resources)
       } else {
-        await fetchTaasResources(false)
+        await fetchTaasResources(false, prov)
       }
       if (res.data.pending_plan?.status === 'AWAITING_APPROVAL') {
         setPendingPlan(res.data.pending_plan)
@@ -826,15 +972,17 @@ export default function StudioApp() {
     setSelectedFile(fileName)
     setEditorDirty(false)
     setEditorStatusMsg('')
-    const fileObj = artifactFiles[fileName] || DEFAULT_STARTER_FILES[fileName]
+    const defaultMap = selectedCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
+    const fileObj = artifactFiles[fileName] || defaultMap[fileName]
     setEditorContent(fileObj ? fileObj.content : '')
   }
 
   const handleLoadStarterTemplate = () => {
+    const defaultMap = selectedCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
     const starter =
       artifactFiles[selectedFile]?.starter_content ||
-      DEFAULT_STARTER_FILES[selectedFile]?.starter_content ||
-      DEFAULT_STARTER_FILES[selectedFile]?.content ||
+      defaultMap[selectedFile]?.starter_content ||
+      defaultMap[selectedFile]?.content ||
       ''
     if (starter) {
       setEditorContent(starter)
@@ -849,14 +997,15 @@ export default function StudioApp() {
     try {
       const res = await axios.post(`${API_BASE}/api/taas/artifacts/update`, {
         file_name: selectedFile,
-        code_content: editorContent
+        code_content: editorContent,
+        provider: selectedCloud
       })
       if (res.data.status === 'SUCCESS') {
         setEditorContent(res.data.content || res.data.updated_content || editorContent)
         setEditorDirty(false)
-        setEditorStatusMsg(`✓ Saved to artifacts/gcp/${selectedFile}.`)
+        setEditorStatusMsg(`✓ Saved to artifacts/${selectedCloud}/${selectedFile}.`)
         if (res.data.files) {
-          setArtifactFiles(normalizeBackendFiles(res.data.files, res.data.raw_files))
+          setArtifactFiles(normalizeBackendFiles(res.data.files, res.data.raw_files, selectedCloud))
         }
       } else {
         setEditorStatusMsg(`Error: ${res.data.message}`)
@@ -871,7 +1020,7 @@ export default function StudioApp() {
   const formatCompactPlanOutput = (rawText, fallbackSummary = '') => {
     const source = (rawText || fallbackSummary || '').trim()
     if (!source) return 'Plan generated and ready for review.'
-    const keyAttrs = /^(?:[+-~]\s+)?(name|dataset_id|table_id|project|location|region|zone|machine_type|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*=/
+    const keyAttrs = /^(?:[+-~]\s+)?(name|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*=/
     const lines = source.split('\n')
     const kept = []
     let insideResource = false
@@ -920,10 +1069,13 @@ export default function StudioApp() {
     setRunningPlanOrApply(true)
     updateActiveSessionMessages((prev) => [
       ...prev,
-      { role: 'user', content: `Run \`terraform plan\` on \`artifacts/gcp/${selectedFile}\`` }
+      { role: 'user', content: `Run \`terraform plan\` on \`artifacts/${selectedCloud}/${selectedFile}\`` }
     ])
     try {
-      const res = await axios.post(`${API_BASE}/api/taas/plan`, { file_name: selectedFile })
+      const res = await axios.post(`${API_BASE}/api/taas/plan`, {
+        file_name: selectedFile,
+        provider: selectedCloud
+      })
       const data = res.data
       if (data.status === 'AWAITING_APPROVAL') {
         const planObj = data.pending_plan || {
@@ -954,7 +1106,7 @@ export default function StudioApp() {
           }
         ])
       }
-      await fetchTaasArtifacts(selectedFile)
+      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
@@ -977,9 +1129,11 @@ export default function StudioApp() {
         decision: approvalDecision,
         plan_id: pendingPlan.plan_id,
         request_id: pendingPlan.request_id || pendingPlan.plan_id,
-        plan_sha256: pendingPlan.plan_sha256
+        plan_sha256: pendingPlan.plan_sha256,
+        provider: selectedCloud
       })
       const data = res.data
+      const decisionProv = data.provider || selectedCloud
       if (data.status === 'SUCCESS') {
         const compactApply = formatCompactApplyOutput(data.apply_output)
         updateActiveSessionMessages((prev) => [
@@ -1005,7 +1159,7 @@ export default function StudioApp() {
         ])
       }
       if (data.files && data.sync_result) {
-        const merged = normalizeBackendFiles(data.files, data.raw_files)
+        const merged = normalizeBackendFiles(data.files, data.raw_files, decisionProv)
         setArtifactFiles(merged)
         if (merged[selectedFile]) {
           setEditorContent(merged[selectedFile].content)
@@ -1013,9 +1167,9 @@ export default function StudioApp() {
         }
         const syncedCount = data.sync_result?.synced_count ?? data.sync_result?.active_in_state ?? 0
         setEditorStatusMsg(`✓ Synced with remote GCS state (${syncedCount} active resources in state).`)
-        await fetchTaasResources(false)
+        await fetchTaasResources(false, decisionProv)
       } else {
-        await handleSyncTerraformState(selectedFile)
+        await handleSyncTerraformState(selectedFile, decisionProv)
       }
     } catch (err) {
       updateActiveSessionMessages((prev) => [
@@ -1067,15 +1221,20 @@ export default function StudioApp() {
     try {
       const res = await axios.post(`${API_BASE}/api/taas/chat`, {
         message: outboundMessage,
-        session_id: activeSessionId
+        session_id: activeSessionId,
+        provider: selectedCloud
       })
       updateActiveSessionMessages((prev) => [
         ...prev,
         { role: 'assistant', content: res.data.response || 'Completed.' }
       ])
-      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files)
+      const respCloud = res.data.provider || res.data.active_provider || selectedCloud
+      if (respCloud && respCloud !== selectedCloud) {
+        setSelectedCloud(respCloud)
+      }
+      const merged = normalizeBackendFiles(res.data.files, res.data.raw_files, respCloud)
       setArtifactFiles(merged)
-      const activeFile = res.data.active_file || selectedFile
+      const activeFile = res.data.active_file || (respCloud === 'aws' ? 'ec2.tf' : selectedFile)
       if (merged[activeFile]) {
         setSelectedFile(activeFile)
         setEditorContent(merged[activeFile].content)
@@ -1086,7 +1245,7 @@ export default function StudioApp() {
       } else {
         setPendingPlan(null)
       }
-      fetchTaasResources()
+      fetchTaasResources(false, respCloud)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
@@ -1120,7 +1279,8 @@ export default function StudioApp() {
     try {
       const res = await axios.post(`${API_BASE}/api/taas/resources/deactivate`, {
         resource_category: category,
-        resource_name: resourceName
+        resource_name: resourceName,
+        provider: CATEGORY_METADATA[category]?.provider || selectedCloud
       })
       const data = res.data
       if (data.status === 'AWAITING_APPROVAL') {
@@ -1140,7 +1300,7 @@ export default function StudioApp() {
             content:
               `### Deactivation Plan Summary (\`${(planObj.plan_id || '').slice(0, 8)}\`)\n\n` +
               `- **Resource:** \`${category}.${resourceName}\` (commented out in \`.tf\` artifact)\n` +
-              `- **Action:** Destroy in GCP & remove from remote state\n\n` +
+              `- **Action:** Destroy in ${selectedCloud.toUpperCase()} & remove from remote state\n\n` +
               `\`\`\`hcl\n${compactPlan}\n\`\`\`\n\n` +
               `Use the **Approval Gate** below to select **\`apply\`** or **\`dont apply\`**.`
           }
@@ -1154,8 +1314,8 @@ export default function StudioApp() {
           }
         ])
       }
-      await fetchTaasArtifacts(selectedFile)
-      await fetchTaasResources()
+      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
+      await fetchTaasResources(false, selectedCloud)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
@@ -1176,14 +1336,15 @@ export default function StudioApp() {
     try {
       const res = await axios.post(`${API_BASE}/api/taas/resources/reactivate`, {
         resource_category: category,
-        resource_name: resourceName
+        resource_name: resourceName,
+        provider: CATEGORY_METADATA[category]?.provider || selectedCloud
       })
       updateActiveSessionMessages((prev) => [
         ...prev,
         { role: 'assistant', content: `**Recreation Plan Created for \`${category}.${resourceName}\`:** ${res.data.message || res.data.status}` }
       ])
-      await fetchTaasArtifacts(selectedFile)
-      await fetchTaasResources()
+      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
+      await fetchTaasResources(false, selectedCloud)
     } finally {
       setLoadingResources(false)
     }
@@ -1375,7 +1536,12 @@ export default function StudioApp() {
   }
 
   // DEVELOPER VIEW (TAAS STUDIO & AGENTIC DATAOPS)
-  const currentFileMeta = artifactFiles[selectedFile] || DEFAULT_STARTER_FILES[selectedFile] || {}
+  const activeStarterDefaults = selectedCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
+  const activeFileList = selectedCloud === 'aws' ? AWS_ARTIFACT_FILE_LIST : ARTIFACT_FILE_LIST
+  const activeUmbrellaCatalog = selectedCloud === 'aws' ? AWS_UMBRELLA_CATALOG : TAAS_UMBRELLA_CATALOG
+  const activeCloudLabel = selectedCloud === 'aws' ? 'AWS' : 'GCP'
+  const activeDefaultRegion = selectedCloud === 'aws' ? 'ap-south-1' : 'asia-south2'
+  const currentFileMeta = artifactFiles[selectedFile] || activeStarterDefaults[selectedFile] || {}
   const archivedTotalCount = Object.values(taasResources.deactivated || {}).reduce(
     (acc, list) => acc + (list?.length || 0),
     0
@@ -1425,9 +1591,9 @@ export default function StudioApp() {
 
         {selectedService === 'taas' && (
           <div className="sidebar-section">
-            <p className="sidebar-label">1-Click TaaS</p>
+            <p className="sidebar-label">1-Click TaaS ({activeCloudLabel})</p>
             <div className="umbrella-catalog-list">
-              {TAAS_UMBRELLA_CATALOG.map((group) => {
+              {activeUmbrellaCatalog.map((group) => {
                 const GroupIcon = group.icon
                 const isOpen = openUmbrella === group.id
                 return (
@@ -1521,7 +1687,7 @@ export default function StudioApp() {
                   <div className="opt-icon taas"><Cloud size={18} /></div>
                   <div className="opt-text">
                     <strong>Terraform-as-a-Service</strong>
-                    <span>Pre-Plan Code, Active Resources & GCP Provisioning</span>
+                    <span>Pre-Plan Code, Active Resources & Multi-Cloud Provisioning</span>
                   </div>
                   {selectedService === 'taas' && <Check size={16} className="opt-check" />}
                 </button>
@@ -1544,7 +1710,28 @@ export default function StudioApp() {
             )}
           </div>
 
-          <div className="topbar-right-controls" />
+          <div className="topbar-right-controls">
+            {selectedService === 'taas' && (
+              <div className="cloud-provider-switcher" role="group" aria-label="Target Cloud Provider">
+                <button
+                  type="button"
+                  className={`cloud-switch-btn ${selectedCloud === 'gcp' ? 'active' : ''}`}
+                  onClick={() => handleSelectCloudProvider('gcp')}
+                >
+                  <Cloud size={13} />
+                  <span>GCP</span>
+                </button>
+                <button
+                  type="button"
+                  className={`cloud-switch-btn ${selectedCloud === 'aws' ? 'active aws' : ''}`}
+                  onClick={() => handleSelectCloudProvider('aws')}
+                >
+                  <Cpu size={13} />
+                  <span>AWS</span>
+                </button>
+              </div>
+            )}
+          </div>
         </header>
 
         {selectedService === 'taas' ? (
@@ -1557,8 +1744,9 @@ export default function StudioApp() {
               {isChatEmpty ? (
                 <div className="gemini-center-stage">
                   <div className="gemini-hero-chips">
-                    <span className="hero-chip"><Sparkles size={13} /> Project: <strong>solar-dialect-264808</strong></span>
-                    <span className="hero-chip"><Cloud size={13} /> Region: <strong>asia-south2</strong></span>
+                    <span className="hero-chip"><Sparkles size={13} /> Cloud: <strong>{activeCloudLabel}</strong></span>
+                    <span className="hero-chip"><Layers size={13} /> State Project: <strong>solar-dialect-264808</strong></span>
+                    <span className="hero-chip"><Cloud size={13} /> Region: <strong>{activeDefaultRegion}</strong></span>
                   </div>
 
                   <h1 className="gemini-hero-title">
@@ -1573,7 +1761,7 @@ export default function StudioApp() {
                       <Sparkles size={18} className="composer-lead-icon" />
                       <input
                         type="text"
-                        placeholder="Ask TaaS to create or customize GCP infrastructure..."
+                        placeholder={`Ask TaaS to create or customize ${activeCloudLabel} infrastructure...`}
                         value={taasInput}
                         onChange={(e) => setTaasInput(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
@@ -1589,52 +1777,68 @@ export default function StudioApp() {
                     </div>
                   </div>
 
-                  <div className="gemini-quick-cards">
-                    <button
-                      type="button"
-                      className="gemini-quick-card"
-                      onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[0].items[0])}
-                    >
-                      <div className="qcard-icon indigo"><Database size={16} /></div>
-                      <div className="qcard-body">
-                        <strong>BigQuery Dataset</strong>
-                        <span>Analytics dataset</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="gemini-quick-card"
-                      onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[0].items[1])}
-                    >
-                      <div className="qcard-icon blue"><Database size={16} /></div>
-                      <div className="qcard-body">
-                        <strong>BigQuery Table</strong>
-                        <span>Table in dataset</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="gemini-quick-card"
-                      onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[1].items[0])}
-                    >
-                      <div className="qcard-icon cyan"><HardDrive size={16} /></div>
-                      <div className="qcard-body">
-                        <strong>Storage Bucket</strong>
-                        <span>GCS storage bucket</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="gemini-quick-card"
-                      onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[2].items[0])}
-                    >
-                      <div className="qcard-icon violet"><Server size={16} /></div>
-                      <div className="qcard-body">
-                        <strong>Pub/Sub Topic</strong>
-                        <span>Event streaming topic</span>
-                      </div>
-                    </button>
-                  </div>
+                  {selectedCloud === 'aws' ? (
+                    <div className="gemini-quick-cards">
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(AWS_UMBRELLA_CATALOG[0].items[0])}
+                      >
+                        <div className="qcard-icon indigo"><Cpu size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>AWS EC2 Instance</strong>
+                          <span>Amazon Linux 2023 • t3.micro • ap-south-1</span>
+                        </div>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="gemini-quick-cards">
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[0].items[0])}
+                      >
+                        <div className="qcard-icon indigo"><Database size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>BigQuery Dataset</strong>
+                          <span>Analytics dataset</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[0].items[1])}
+                      >
+                        <div className="qcard-icon blue"><Database size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>BigQuery Table</strong>
+                          <span>Table in dataset</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[1].items[0])}
+                      >
+                        <div className="qcard-icon cyan"><HardDrive size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>Storage Bucket</strong>
+                          <span>GCS storage bucket</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(TAAS_UMBRELLA_CATALOG[4].items[0])}
+                      >
+                        <div className="qcard-icon violet"><Server size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>Pub/Sub Topic</strong>
+                          <span>Event streaming topic</span>
+                        </div>
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -1824,7 +2028,7 @@ export default function StudioApp() {
                     <div className="panel-window-controls">
                       <div className="workbench-state-pill" title="Authoritative GCS Remote State">
                         <span className="state-dot" />
-                        <span>State: <code>taas/solar-dialect-264808/gcp</code></span>
+                        <span>State: <code>taas/solar-dialect-264808/{selectedCloud}</code></span>
                       </div>
                       <button
                         type="button"
@@ -1840,8 +2044,8 @@ export default function StudioApp() {
                   {taasRightTab === 'editor' && (
                     <div className="editor-pane">
                       <div className="file-tabs-bar">
-                        {ARTIFACT_FILE_LIST.map((f) => {
-                          const meta = artifactFiles[f.name] || DEFAULT_STARTER_FILES[f.name]
+                        {activeFileList.map((f) => {
+                          const meta = artifactFiles[f.name] || activeStarterDefaults[f.name]
                           return (
                             <button
                               key={f.name}
@@ -1904,8 +2108,8 @@ export default function StudioApp() {
                         <div className="hero-left">
                           <div className="hero-icon-circle"><ShieldCheck size={20} /></div>
                           <div>
-                            <h4>Cloud Infrastructure Inventory</h4>
-                            <p>Authoritative GCS State: <code>taas/solar-dialect-264808/gcp</code></p>
+                            <h4>Cloud Infrastructure Inventory ({activeCloudLabel})</h4>
+                            <p>Authoritative GCS State: <code>taas/solar-dialect-264808/{selectedCloud}</code></p>
                           </div>
                         </div>
                         <button className="tool-btn secondary" onClick={() => handleSyncTerraformState(selectedFile)} disabled={loadingResources}>
@@ -1918,21 +2122,21 @@ export default function StudioApp() {
                           <div className="metric-icon active-bg"><CheckCircle2 size={17} /></div>
                           <div className="metric-info">
                             <strong>{taasResources.active_count || 0} Resources</strong>
-                            <span>Active in GCP</span>
+                            <span>Active in {activeCloudLabel}</span>
                           </div>
                         </div>
                         <div className="res-metric-card">
                           <div className="metric-icon project-bg"><Layers size={17} /></div>
                           <div className="metric-info">
                             <strong>solar-dialect-264808</strong>
-                            <span>GCP Project</span>
+                            <span>{selectedCloud === 'aws' ? 'GCS State Bucket Project' : 'GCP Project'}</span>
                           </div>
                         </div>
                         <div className="res-metric-card">
                           <div className="metric-icon state-bg"><Cloud size={17} /></div>
                           <div className="metric-info">
-                            <strong>asia-south2</strong>
-                            <span>Primary Region</span>
+                            <strong>{activeDefaultRegion}</strong>
+                            <span>{activeCloudLabel} Primary Region</span>
                           </div>
                         </div>
                       </div>
@@ -1953,49 +2157,54 @@ export default function StudioApp() {
                       </div>
 
                       <div className="resource-groups-scroll">
-                        {Object.entries(taasResources.active || {}).map(([category, items]) => {
-                          const meta = CATEGORY_METADATA[category] || { label: category.toUpperCase(), file: `${category}.tf`, icon: Cloud }
-                          const IconComp = meta.icon
-                          const filteredItems = (items || []).filter((item) =>
-                            !resourceSearch.trim() || item.cloud_name?.toLowerCase().includes(resourceSearch.toLowerCase())
-                          )
-                          return (
-                            <div key={category} className="resource-category-card">
-                              <div className="cat-header">
-                                <div className="cat-title-wrap">
-                                  <span className="cat-service-badge"><IconComp size={15} /></span>
-                                  <strong>{meta.label}</strong>
+                        {Object.entries(taasResources.active || {})
+                          .filter(([category]) => {
+                            const catProv = CATEGORY_METADATA[category]?.provider || 'gcp'
+                            return catProv === selectedCloud
+                          })
+                          .map(([category, items]) => {
+                            const meta = CATEGORY_METADATA[category] || { label: category.toUpperCase(), file: `${category}.tf`, icon: Cloud }
+                            const IconComp = meta.icon
+                            const filteredItems = (items || []).filter((item) =>
+                              !resourceSearch.trim() || item.cloud_name?.toLowerCase().includes(resourceSearch.toLowerCase())
+                            )
+                            return (
+                              <div key={category} className="resource-category-card">
+                                <div className="cat-header">
+                                  <div className="cat-title-wrap">
+                                    <span className="cat-service-badge"><IconComp size={15} /></span>
+                                    <strong>{meta.label}</strong>
+                                  </div>
+                                  <span className={`count-badge ${filteredItems.length === 0 ? 'zero' : ''}`}>{filteredItems.length} active</span>
                                 </div>
-                                <span className={`count-badge ${filteredItems.length === 0 ? 'zero' : ''}`}>{filteredItems.length} active</span>
-                              </div>
-                              {filteredItems.length === 0 ? (
-                                <p className="empty-text">No active resources deployed in <code>{meta.file}</code></p>
-                              ) : (
-                                <div className="resource-list">
-                                  {filteredItems.map((item, i) => (
-                                    <div key={i} className="resource-row-item">
-                                      <div className="res-item-left">
-                                        <div className="res-top-line">
-                                          <span className="live-status-dot" />
-                                          <span className="res-cloud-title">{item.cloud_name}</span>
-                                          <code className="res-tf-chip">{meta.file}</code>
+                                {filteredItems.length === 0 ? (
+                                  <p className="empty-text">No active resources deployed in <code>{meta.file}</code></p>
+                                ) : (
+                                  <div className="resource-list">
+                                    {filteredItems.map((item, i) => (
+                                      <div key={i} className="resource-row-item">
+                                        <div className="res-item-left">
+                                          <div className="res-top-line">
+                                            <span className="live-status-dot" />
+                                            <span className="res-cloud-title">{item.cloud_name}</span>
+                                            <code className="res-tf-chip">{meta.file}</code>
+                                          </div>
+                                          <span className="res-meta-line">Project: <strong>{item.project_id || 'solar-dialect-264808'}</strong></span>
                                         </div>
-                                        <span className="res-meta-line">Project: <strong>{item.project_id || 'solar-dialect-264808'}</strong></span>
+                                        <button
+                                          className="deactivate-btn"
+                                          onClick={() => handleDeactivateResource(category, item.tf_name)}
+                                          disabled={loadingResources || runningPlanOrApply}
+                                        >
+                                          <Trash2 size={13} /> Deactivate
+                                        </button>
                                       </div>
-                                      <button
-                                        className="deactivate-btn"
-                                        onClick={() => handleDeactivateResource(category, item.tf_name)}
-                                        disabled={loadingResources || runningPlanOrApply}
-                                      >
-                                        <Trash2 size={13} /> Deactivate
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )
-                        })}
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )
+                          })}
                       </div>
                     </div>
                   )

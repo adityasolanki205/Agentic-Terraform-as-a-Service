@@ -18,4 +18,3 @@ variable "location" {
     error_message = "Location must contain letters, numbers, or hyphens and cannot start or end with a hyphen."
   }
 }
-

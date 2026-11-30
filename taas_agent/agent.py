@@ -68,6 +68,7 @@ if _HAS_ADK:
         - Google Compute Engine VM ('gcp.compute_instance' or 'compute_instance'): project_id, location/zone (defaults to <location>-a), instance_name (resource_name), optional config: {"machine_type": "e2-micro", "zone": "..."}. Managed in compute.tf.
         - Google Cloud Run Function 2nd Gen ('gcp.cloud_run_function' or 'cloud_run_function'): project_id, location, function_name (resource_name), deploys Python 3.12 Hello World code from terraform_starters/gcp/cloud_run_function/src/. Managed in function.tf & function.py.
         - Google Cloud SQL instance ('gcp.cloud_sql_instance' or 'cloud_sql_instance'): project_id, location/region, instance_name (resource_name), optional config: {"database_version": "POSTGRES_15", "tier": "db-f1-micro"}. Managed in sql.tf.
+        - AWS EC2 Instance ('aws.ec2_instance' or 'ec2'): project_id (for GCS state prefix `taas/<project_id>/aws`), location (AWS region, default 'ap-south-1'), instance_name (resource_name), optional config: {"instance_type": "t3.micro"}. Managed in artifacts/aws/ec2.tf.
 
         WORKFLOWS:
 
