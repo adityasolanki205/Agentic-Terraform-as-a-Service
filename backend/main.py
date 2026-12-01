@@ -216,11 +216,15 @@ Supported resources (starter templates in `terraform_starters/`, created artifac
   - Google Cloud SQL instance (`gcp.cloud_sql_instance`): `sql.tf` (optional `config={"database_version": "POSTGRES_15", "tier": "db-f1-micro"}`)
 - AWS (uses `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` from environment, remote state in GCS `taas/<project_id>/aws`, default region `ap-south-1`):
   - AWS EC2 Instance (`aws.ec2_instance`): `ec2.tf` (optional `config={"instance_type": "t3.micro"}`)
+  - Amazon S3 Bucket (`aws.s3_bucket`): `s3.tf` (optional `config={"force_destroy": false}`)
+  - AWS Glue Catalog Database (`aws.glue_database`): `glue_database.tf`
+  - AWS Glue Catalog Table (`aws.glue_table`): `glue_table.tf` (pass `config={"database_name": db_name, "columns": cols_json}`)
+  - Amazon SNS Topic (`aws.sns_topic`): `sns.tf`
 
 WORKFLOW:
 1. CREATE & PLAN:
    - Collect required parameters (default `project_id` for GCS state is `solar-dialect-264808`; default GCP location is `asia-south2`; default AWS region is `ap-south-1`).
-   - For BigQuery tables, ask if the user wants to provide a JSON schema or create without a schema.
+   - For BigQuery tables and AWS Glue tables, ask if the user wants to provide a JSON schema/columns list or create without columns.
    - Call `generate_resource_files` ONCE to pull from `terraform_starters/` and write the resource block into `artifacts/<provider>/<file>.tf` (do NOT also call `update_artifact_code` for the same create request unless customizing attributes later).
    - If `plan_resource(request_id)` is also called in the same turn (e.g., 1-Click TaaS or when the user asks to create and plan), DO NOT print two separate code blocks. State that the **Terraform Plan is ready**, show the HCL / plan code block **ONLY ONCE** (without `# --- START` / `# --- END` marker comments), and tell the user to use the **Approval Gate (`apply` / `dont apply`)** below to confirm or cancel.
    - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Pre-Plan Code Editor** or click **Plan** when ready.
@@ -307,9 +311,24 @@ def _infer_provider(
     explicit: Optional[str] = None,
 ) -> str:
     """Resolve cloud provider ('gcp' or 'aws') from explicit param or resource/file cues."""
-    if file_name and Path(file_name.strip()).name == "ec2.tf":
+    if file_name and Path(file_name.strip()).name in (
+        "ec2.tf",
+        "s3.tf",
+        "glue_database.tf",
+        "glue_table.tf",
+        "sns.tf",
+    ):
         return "aws"
-    if resource_category and resource_category.strip().lower() in ("ec2_instance", "ec2"):
+    if resource_category and resource_category.strip().lower() in (
+        "ec2_instance",
+        "ec2",
+        "s3_bucket",
+        "s3",
+        "glue_database",
+        "glue_table",
+        "sns_topic",
+        "sns",
+    ):
         return "aws"
     if resource_type and resource_type.strip().lower().startswith("aws"):
         return "aws"
@@ -337,6 +356,10 @@ def _ensure_request_record_for_file(
         "function.tf": "gcp.cloud_run_function",
         "sql.tf": "gcp.cloud_sql_instance",
         "ec2.tf": "aws.ec2_instance",
+        "s3.tf": "aws.s3_bucket",
+        "glue_database.tf": "aws.glue_database",
+        "glue_table.tf": "aws.glue_table",
+        "sns.tf": "aws.sns_topic",
     }
     rtype = file_to_rtype.get(target_file)
     if not rtype:
@@ -448,7 +471,7 @@ def _ensure_request_record_for_file(
     next_res = re.search(r'^\s*resource\s+"', text[target_match.end() :], re.MULTILINE)
     block_slice = text[target_match.start() : target_match.end() + next_res.start()] if next_res else text[target_match.start() :]
 
-    name_match = re.search(r'(?:Name|name|dataset_id|table_id)\s*=\s*"([^"]+)"', block_slice)
+    name_match = re.search(r'(?:Name|name|bucket|dataset_id|table_id)\s*=\s*"([^"]+)"', block_slice)
     cloud_name = name_match.group(1) if name_match else tf_name
 
     loc_match = re.search(r'^\s*(?:zone|region|aws_region|location)\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
@@ -743,6 +766,10 @@ def get_resources(
         "pubsub_topic": [],
         "pubsub_subscription": [],
         "ec2_instance": [],
+        "s3_bucket": [],
+        "glue_database": [],
+        "glue_table": [],
+        "sns_topic": [],
     }
     deactivated_by_cat: dict[str, list] = {
         "storage_bucket": [],
@@ -754,6 +781,10 @@ def get_resources(
         "pubsub_topic": [],
         "pubsub_subscription": [],
         "ec2_instance": [],
+        "s3_bucket": [],
+        "glue_database": [],
+        "glue_table": [],
+        "sns_topic": [],
     }
     active_count = 0
 
@@ -767,7 +798,8 @@ def get_resources(
             "cloud_name": item.get("resource_name"),
             "tf_name": item.get("resource_name"),
             "location": item.get("location"),
-            "dataset_id": item.get("dataset_id"),
+            "dataset_id": item.get("dataset_id") or item.get("database_name"),
+            "database_name": item.get("database_name"),
             "address": f"{rtype} ({item.get('resource_name')})",
             "status": item.get("status"),
             "deactivated_at": item.get("last_updated"),

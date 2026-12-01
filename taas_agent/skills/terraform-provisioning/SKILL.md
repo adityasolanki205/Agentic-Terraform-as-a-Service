@@ -49,6 +49,18 @@ Python tools perform all operations against approved starters. Do not write raw 
   Collect: Google Cloud project ID (for GCS remote state under `taas/<project_id>/aws`), instance name (resource name), and AWS region (default `ap-south-1`).
   Optional `config={"instance_type": "t3.micro"}`.
   Managed in `artifacts/aws/ec2.tf`. Uses `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` from environment.
+- **Amazon S3 Bucket** (`aws.s3_bucket`):
+  Collect: Google Cloud project ID (for GCS remote state), globally unique bucket name, and AWS region (default `ap-south-1`).
+  Managed in `artifacts/aws/s3.tf`.
+- **AWS Glue Catalog Database** (`aws.glue_database`):
+  Collect: Google Cloud project ID, database name (lowercase/underscores), and AWS region (default `ap-south-1`).
+  Managed in `artifacts/aws/glue_database.tf`.
+- **AWS Glue Catalog Table** (`aws.glue_table`):
+  Collect: Google Cloud project ID, parent `database_name` (in `config={"database_name": db_name}`), table name, optional JSON columns (`config={"columns": [...]}`), and AWS region (default `ap-south-1`).
+  Managed in `artifacts/aws/glue_table.tf`.
+- **Amazon SNS Topic** (`aws.sns_topic`):
+  Collect: Google Cloud project ID, topic name, and AWS region (default `ap-south-1`).
+  Managed in `artifacts/aws/sns.tf`.
 
 ## Resource Rules
 

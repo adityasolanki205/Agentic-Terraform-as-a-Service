@@ -69,6 +69,10 @@ if _HAS_ADK:
         - Google Cloud Run Function 2nd Gen ('gcp.cloud_run_function' or 'cloud_run_function'): project_id, location, function_name (resource_name), deploys Python 3.12 Hello World code from terraform_starters/gcp/cloud_run_function/src/. Managed in function.tf & function.py.
         - Google Cloud SQL instance ('gcp.cloud_sql_instance' or 'cloud_sql_instance'): project_id, location/region, instance_name (resource_name), optional config: {"database_version": "POSTGRES_15", "tier": "db-f1-micro"}. Managed in sql.tf.
         - AWS EC2 Instance ('aws.ec2_instance' or 'ec2'): project_id (for GCS state prefix `taas/<project_id>/aws`), location (AWS region, default 'ap-south-1'), instance_name (resource_name), optional config: {"instance_type": "t3.micro"}. Managed in artifacts/aws/ec2.tf.
+        - Amazon S3 Bucket ('aws.s3_bucket' or 's3'): project_id, location (default 'ap-south-1'), bucket_name (resource_name). Managed in artifacts/aws/s3.tf.
+        - AWS Glue Catalog Database ('aws.glue_database' or 'glue_database'): project_id, location (default 'ap-south-1'), database_name (resource_name). Managed in artifacts/aws/glue_database.tf.
+        - AWS Glue Catalog Table ('aws.glue_table' or 'glue_table'): project_id, location (default 'ap-south-1'), table_name (resource_name), parent database_name in config: {"database_name": db_name, "columns": optional_json}. Managed in artifacts/aws/glue_table.tf.
+        - Amazon SNS Topic ('aws.sns_topic' or 'sns'): project_id, location (default 'ap-south-1'), topic_name (resource_name). Managed in artifacts/aws/sns.tf.
 
         WORKFLOWS:
 

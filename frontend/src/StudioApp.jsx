@@ -374,7 +374,11 @@ const CATEGORY_METADATA = {
   cloud_sql_instance: { label: 'Cloud SQL Instances', file: 'sql.tf', icon: Database, provider: 'gcp' },
   pubsub_topic: { label: 'Pub/Sub Topics', file: 'topic.tf', icon: Server, provider: 'gcp' },
   pubsub_subscription: { label: 'Pub/Sub Subscriptions', file: 'subscription.tf', icon: Server, provider: 'gcp' },
-  ec2_instance: { label: 'EC2 Instances', file: 'ec2.tf', icon: Cpu, provider: 'aws' }
+  ec2_instance: { label: 'EC2 Instances', file: 'ec2.tf', icon: Cpu, provider: 'aws' },
+  s3_bucket: { label: 'S3 Buckets', file: 's3.tf', icon: HardDrive, provider: 'aws' },
+  glue_database: { label: 'Glue Databases', file: 'glue_database.tf', icon: Database, provider: 'aws' },
+  glue_table: { label: 'Glue Tables', file: 'glue_table.tf', icon: Database, provider: 'aws' },
+  sns_topic: { label: 'SNS Topics', file: 'sns.tf', icon: Server, provider: 'aws' }
 }
 
 const AWS_DEFAULT_STARTER_FILES = {
@@ -469,16 +473,144 @@ provider "aws" {
     source: 'terraform_starters',
     source_path: 'terraform_starters/aws/common/variables.tf',
     is_artifact: false
+  },
+  's3.tf': {
+    content: `# Amazon S3 bucket resource template.
+resource "aws_s3_bucket" "requested" {
+  bucket        = var.resource_config["bucket_name"]
+  force_destroy = false
+
+  tags = {
+    Name      = var.resource_config["bucket_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    starter_content: `# Amazon S3 bucket resource template.
+resource "aws_s3_bucket" "requested" {
+  bucket        = var.resource_config["bucket_name"]
+  force_destroy = false
+
+  tags = {
+    Name      = var.resource_config["bucket_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/s3_bucket/s3.tf',
+    is_artifact: false
+  },
+  'glue_database.tf': {
+    content: `# AWS Glue Data Catalog Database resource template.
+resource "aws_glue_catalog_database" "requested" {
+  name        = var.resource_config["database_name"]
+  description = "AWS Glue Catalog database managed by TaaS"
+}`,
+    starter_content: `# AWS Glue Data Catalog Database resource template.
+resource "aws_glue_catalog_database" "requested" {
+  name        = var.resource_config["database_name"]
+  description = "AWS Glue Catalog database managed by TaaS"
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/glue_database/glue_database.tf',
+    is_artifact: false
+  },
+  'glue_table.tf': {
+    content: `# AWS Glue Data Catalog Table resource template.
+resource "aws_glue_catalog_table" "requested" {
+  name          = var.resource_config["table_name"]
+  database_name = var.resource_config["database_name"]
+  table_type    = "EXTERNAL_TABLE"
+}`,
+    starter_content: `# AWS Glue Data Catalog Table resource template.
+resource "aws_glue_catalog_table" "requested" {
+  name          = var.resource_config["table_name"]
+  database_name = var.resource_config["database_name"]
+  table_type    = "EXTERNAL_TABLE"
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/glue_table/glue_table.tf',
+    is_artifact: false
+  },
+  'sns.tf': {
+    content: `# Amazon SNS Topic resource template.
+resource "aws_sns_topic" "requested" {
+  name = var.resource_config["topic_name"]
+
+  tags = {
+    Name      = var.resource_config["topic_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    starter_content: `# Amazon SNS Topic resource template.
+resource "aws_sns_topic" "requested" {
+  name = var.resource_config["topic_name"]
+
+  tags = {
+    Name      = var.resource_config["topic_name"]
+    ManagedBy = "taas"
+  }
+}`,
+    source: 'terraform_starters',
+    source_path: 'terraform_starters/aws/sns_topic/sns.tf',
+    is_artifact: false
   }
 }
 
 const AWS_ARTIFACT_FILE_LIST = [
   { name: 'ec2.tf', label: 'ec2.tf', desc: 'AWS EC2 Instances' },
+  { name: 's3.tf', label: 's3.tf', desc: 'Amazon S3 Buckets' },
+  { name: 'glue_database.tf', label: 'glue_database.tf', desc: 'Glue Catalog Databases' },
+  { name: 'glue_table.tf', label: 'glue_table.tf', desc: 'Glue Catalog Tables' },
+  { name: 'sns.tf', label: 'sns.tf', desc: 'Amazon SNS Topics' },
   { name: 'main.tf', label: 'main.tf', desc: 'AWS Provider & GCS Backend' },
   { name: 'variables.tf', label: 'variables.tf', desc: 'AWS Input Variables' }
 ]
 
 const AWS_UMBRELLA_CATALOG = [
+  {
+    id: 'data',
+    label: 'Data',
+    icon: Database,
+    items: [
+      {
+        id: 'glue_database',
+        label: 'Glue Database',
+        defaultFile: 'glue_database.tf',
+        userTrigger: 'Create an AWS Glue Database',
+        assistantAsk:
+          'What would you like the **AWS Glue Database** to be named (lowercase letters, digits, or underscores), and in which **AWS region** (default `ap-south-1`)?',
+        buildAgentPrompt: (reply) =>
+          `Create an AWS Glue Catalog database (aws.glue_database) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Use generate_resource_files once for glue_database.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+      },
+      {
+        id: 'glue_table',
+        label: 'Glue Table',
+        defaultFile: 'glue_table.tf',
+        userTrigger: 'Create an AWS Glue Table',
+        assistantAsk:
+          'What would you like the **AWS Glue Table** to be named, which parent **Glue Database** should it live in, optional **columns JSON** (e.g. `[{"name":"id","type":"string"}]`), and which **AWS region** (default `ap-south-1`)?',
+        buildAgentPrompt: (reply) =>
+          `Create an AWS Glue Catalog table (aws.glue_table) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Pass database_name (and optional columns) in config. Use generate_resource_files once for glue_table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+      }
+    ]
+  },
+  {
+    id: 'storage',
+    label: 'Storage',
+    icon: HardDrive,
+    items: [
+      {
+        id: 's3_bucket',
+        label: 'S3 Bucket',
+        defaultFile: 's3.tf',
+        userTrigger: 'Create an Amazon S3 Bucket',
+        assistantAsk:
+          'What globally unique lowercase name would you like for the **Amazon S3 Bucket**, and in which **AWS region** (default `ap-south-1`)?',
+        buildAgentPrompt: (reply) =>
+          `Create an Amazon S3 bucket (aws.s3_bucket) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Use generate_resource_files once for s3.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+      }
+    ]
+  },
   {
     id: 'compute',
     label: 'Compute',
@@ -493,6 +625,23 @@ const AWS_UMBRELLA_CATALOG = [
           'What would you like the **EC2 Instance** to be named (`Name` tag), which **AWS region** (default `ap-south-1`), and which **instance type** (default `t3.micro`)?',
         buildAgentPrompt: (reply) =>
           `Create an AWS EC2 instance (aws.ec2_instance) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 and instance_type t3.micro if not specified). Use generate_resource_files once for ec2.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+      }
+    ]
+  },
+  {
+    id: 'messaging',
+    label: 'Messaging',
+    icon: Server,
+    items: [
+      {
+        id: 'sns_topic',
+        label: 'SNS Topic',
+        defaultFile: 'sns.tf',
+        userTrigger: 'Create an Amazon SNS Topic',
+        assistantAsk:
+          'What would you like the **Amazon SNS Topic** to be named, and in which **AWS region** (default `ap-south-1`)?',
+        buildAgentPrompt: (reply) =>
+          `Create an Amazon SNS topic (aws.sns_topic) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Use generate_resource_files once for sns.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -1020,7 +1169,7 @@ export default function StudioApp() {
   const formatCompactPlanOutput = (rawText, fallbackSummary = '') => {
     const source = (rawText || fallbackSummary || '').trim()
     if (!source) return 'Plan generated and ready for review.'
-    const keyAttrs = /^(?:[+-~]\s+)?(name|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*=/
+    const keyAttrs = /^(?:[+-~]\s+)?(name|bucket|database_name|table_type|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*=/
     const lines = source.split('\n')
     const kept = []
     let insideResource = false
@@ -1268,7 +1417,7 @@ export default function StudioApp() {
     ])
   }
 
-  const handleDeactivateResource = async (category, resourceName) => {
+  const handleDeactivateResource = async (category, resourceName, datasetId = null) => {
     setLoadingResources(true)
     setRunningPlanOrApply(true)
     setTaasLoading(true)
@@ -1280,6 +1429,7 @@ export default function StudioApp() {
       const res = await axios.post(`${API_BASE}/api/taas/resources/deactivate`, {
         resource_category: category,
         resource_name: resourceName,
+        dataset_id: datasetId,
         provider: CATEGORY_METADATA[category]?.provider || selectedCloud
       })
       const data = res.data
@@ -1784,10 +1934,43 @@ export default function StudioApp() {
                         className="gemini-quick-card"
                         onClick={() => handleOpenResourcePrompt(AWS_UMBRELLA_CATALOG[0].items[0])}
                       >
-                        <div className="qcard-icon indigo"><Cpu size={16} /></div>
+                        <div className="qcard-icon indigo"><Database size={16} /></div>
                         <div className="qcard-body">
-                          <strong>AWS EC2 Instance</strong>
-                          <span>Amazon Linux 2023 • t3.micro • ap-south-1</span>
+                          <strong>Glue Database</strong>
+                          <span>Glue catalog database</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(AWS_UMBRELLA_CATALOG[1].items[0])}
+                      >
+                        <div className="qcard-icon cyan"><HardDrive size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>S3 Bucket</strong>
+                          <span>Amazon S3 storage</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(AWS_UMBRELLA_CATALOG[2].items[0])}
+                      >
+                        <div className="qcard-icon blue"><Cpu size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>EC2 Instance</strong>
+                          <span>AL2023 • t3.micro</span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="gemini-quick-card"
+                        onClick={() => handleOpenResourcePrompt(AWS_UMBRELLA_CATALOG[3].items[0])}
+                      >
+                        <div className="qcard-icon violet"><Server size={16} /></div>
+                        <div className="qcard-body">
+                          <strong>SNS Topic</strong>
+                          <span>Pub/Sub messaging</span>
                         </div>
                       </button>
                     </div>
@@ -2193,7 +2376,13 @@ export default function StudioApp() {
                                         </div>
                                         <button
                                           className="deactivate-btn"
-                                          onClick={() => handleDeactivateResource(category, item.tf_name)}
+                                          onClick={() =>
+                                            handleDeactivateResource(
+                                              category,
+                                              item.tf_name,
+                                              item.dataset_id || item.database_name || null
+                                            )
+                                          }
                                           disabled={loadingResources || runningPlanOrApply}
                                         >
                                           <Trash2 size={13} /> Deactivate

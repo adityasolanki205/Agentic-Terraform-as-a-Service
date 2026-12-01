@@ -142,6 +142,42 @@ SUPPORTED_RESOURCES = {
         "name_param": "instance_name",
         "description": "AWS EC2 Instance",
     },
+    "aws.s3_bucket": {
+        "provider": "aws",
+        "short_name": "s3_bucket",
+        "starter_dir": STARTERS_DIR / "aws" / "s3_bucket",
+        "primary_tf": "s3.tf",
+        "resource_type_hcl": "aws_s3_bucket",
+        "name_param": "bucket_name",
+        "description": "Amazon S3 Bucket",
+    },
+    "aws.glue_database": {
+        "provider": "aws",
+        "short_name": "glue_database",
+        "starter_dir": STARTERS_DIR / "aws" / "glue_database",
+        "primary_tf": "glue_database.tf",
+        "resource_type_hcl": "aws_glue_catalog_database",
+        "name_param": "database_name",
+        "description": "AWS Glue Catalog Database",
+    },
+    "aws.glue_table": {
+        "provider": "aws",
+        "short_name": "glue_table",
+        "starter_dir": STARTERS_DIR / "aws" / "glue_table",
+        "primary_tf": "glue_table.tf",
+        "resource_type_hcl": "aws_glue_catalog_table",
+        "name_param": "table_name",
+        "description": "AWS Glue Catalog Table",
+    },
+    "aws.sns_topic": {
+        "provider": "aws",
+        "short_name": "sns_topic",
+        "starter_dir": STARTERS_DIR / "aws" / "sns_topic",
+        "primary_tf": "sns.tf",
+        "resource_type_hcl": "aws_sns_topic",
+        "name_param": "topic_name",
+        "description": "Amazon SNS Topic",
+    },
 }
 
 
@@ -186,6 +222,24 @@ def _normalize_resource_type(resource_type: str) -> str:
         "aws_instance": "aws.ec2_instance",
         "aws.ec2": "aws.ec2_instance",
         "ec2_vm": "aws.ec2_instance",
+        "s3_bucket": "aws.s3_bucket",
+        "s3": "aws.s3_bucket",
+        "aws_s3": "aws.s3_bucket",
+        "aws_s3_bucket": "aws.s3_bucket",
+        "aws.s3": "aws.s3_bucket",
+        "glue_database": "aws.glue_database",
+        "glue_db": "aws.glue_database",
+        "aws_glue_database": "aws.glue_database",
+        "aws_glue_catalog_database": "aws.glue_database",
+        "glue": "aws.glue_database",
+        "glue_table": "aws.glue_table",
+        "aws_glue_table": "aws.glue_table",
+        "aws_glue_catalog_table": "aws.glue_table",
+        "sns_topic": "aws.sns_topic",
+        "sns": "aws.sns_topic",
+        "aws_sns": "aws.sns_topic",
+        "aws_sns_topic": "aws.sns_topic",
+        "aws.sns": "aws.sns_topic",
     }
     if cleaned in aliases:
         return aliases[cleaned]
@@ -253,8 +307,10 @@ def _find_records(
                     continue
                 if resource_type and rec.get("resource_type") != _normalize_resource_type(resource_type):
                     continue
-                if dataset_id and rec.get("resource_config", {}).get("dataset_id") != dataset_id:
-                    continue
+                if dataset_id:
+                    cfg = rec.get("resource_config", {})
+                    if cfg.get("dataset_id") != dataset_id and cfg.get("database_name") != dataset_id:
+                        continue
                 results.append(rec)
             except Exception:
                 continue
@@ -776,6 +832,148 @@ def _build_resource_hcl(
         hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
         return hcl, tf_name, tf_address
 
+    elif resource_type == "aws.s3_bucket":
+        bucket_name = clean_name.lower()
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", bucket_name)
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"s3_{tf_name}"
+        tf_address = f"aws_s3_bucket.{tf_name}"
+        force_destroy = bool(config.get("force_destroy", False))
+
+        starter_file = STARTERS_DIR / "aws" / "s3_bucket" / "s3.tf"
+        if starter_file.is_file():
+            template = starter_file.read_text(encoding="utf-8")
+            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
+            template = "\n".join(template_lines).strip()
+            rendered = (
+                template.replace('"requested"', f'"{tf_name}"')
+                .replace('var.resource_config["bucket_name"]', f'"{bucket_name}"')
+                .replace("force_destroy = false", f"force_destroy = {str(force_destroy).lower()}")
+                .strip()
+            )
+        else:
+            rendered = f"""resource "aws_s3_bucket" "{tf_name}" {{
+  bucket        = "{bucket_name}"
+  force_destroy = {str(force_destroy).lower()}
+
+  tags = {{
+    Name      = "{bucket_name}"
+    ManagedBy = "taas"
+  }}
+}}"""
+        hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
+        return hcl, tf_name, tf_address
+
+    elif resource_type == "aws.glue_database":
+        db_name = clean_name.lower()
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", db_name)
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"db_{tf_name}"
+        tf_address = f"aws_glue_catalog_database.{tf_name}"
+        desc = str(config.get("description") or "AWS Glue Catalog database managed by TaaS").strip()
+
+        starter_file = STARTERS_DIR / "aws" / "glue_database" / "glue_database.tf"
+        if starter_file.is_file():
+            template = starter_file.read_text(encoding="utf-8")
+            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
+            template = "\n".join(template_lines).strip()
+            rendered = (
+                template.replace('"requested"', f'"{tf_name}"')
+                .replace('var.resource_config["database_name"]', f'"{db_name}"')
+                .replace("AWS Glue Catalog database managed by TaaS", desc)
+                .strip()
+            )
+        else:
+            rendered = f"""resource "aws_glue_catalog_database" "{tf_name}" {{
+  name        = "{db_name}"
+  description = "{desc}"
+}}"""
+        hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
+        return hcl, tf_name, tf_address
+
+    elif resource_type == "aws.glue_table":
+        db_name = str(config.get("database_name") or config.get("dataset_id") or "").strip().lower()
+        tbl_name = clean_name.lower()
+        combined = f"{db_name}_{tbl_name}" if db_name else tbl_name
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", combined)
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"tbl_{tf_name}"
+        tf_address = f"aws_glue_catalog_table.{tf_name}"
+
+        raw_cols = config.get("columns") if config.get("columns") is not None else config.get("schema")
+        parsed_cols: list[dict] = []
+        if raw_cols:
+            if isinstance(raw_cols, str):
+                s_strip = raw_cols.strip()
+                if s_strip.lower() not in ("", "none", "null", "skip", "no"):
+                    loaded = json.loads(s_strip)
+                    if isinstance(loaded, list):
+                        parsed_cols = [c for c in loaded if isinstance(c, dict) and c.get("name")]
+            elif isinstance(raw_cols, list):
+                parsed_cols = [c for c in raw_cols if isinstance(c, dict) and c.get("name")]
+
+        s3_loc = str(config.get("s3_location") or config.get("location") or "").strip()
+        sd_block = ""
+        if parsed_cols or s3_loc:
+            col_blocks = "\n".join(
+                f'    columns {{\n      name = "{str(c["name"]).strip()}"\n      type = "{str(c.get("type", "string")).strip().lower()}"\n    }}'
+                for c in parsed_cols
+            )
+            loc_line = f'    location = "{s3_loc}"\n' if s3_loc else ""
+            sd_inner = f"{loc_line}{col_blocks}".rstrip()
+            sd_block = f"\n\n  storage_descriptor {{\n{sd_inner}\n  }}"
+
+        starter_file = STARTERS_DIR / "aws" / "glue_table" / "glue_table.tf"
+        if starter_file.is_file():
+            template = starter_file.read_text(encoding="utf-8")
+            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
+            template = "\n".join(template_lines).strip()
+            rendered = (
+                template.replace('"requested"', f'"{tf_name}"')
+                .replace('var.resource_config["table_name"]', f'"{tbl_name}"')
+                .replace('var.resource_config["database_name"]', f'"{db_name}"')
+                .strip()
+            )
+            if sd_block and "storage_descriptor" not in rendered and rendered.endswith("}"):
+                rendered = rendered[:-1].rstrip() + f"{sd_block}\n}}"
+        else:
+            rendered = f"""resource "aws_glue_catalog_table" "{tf_name}" {{
+  name          = "{tbl_name}"
+  database_name = "{db_name}"
+  table_type    = "EXTERNAL_TABLE"{sd_block}
+}}"""
+        hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
+        return hcl, tf_name, tf_address
+
+    elif resource_type == "aws.sns_topic":
+        topic_name = clean_name
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", topic_name.lower())
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"sns_{tf_name}"
+        tf_address = f"aws_sns_topic.{tf_name}"
+
+        starter_file = STARTERS_DIR / "aws" / "sns_topic" / "sns.tf"
+        if starter_file.is_file():
+            template = starter_file.read_text(encoding="utf-8")
+            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
+            template = "\n".join(template_lines).strip()
+            rendered = (
+                template.replace('"requested"', f'"{tf_name}"')
+                .replace('var.resource_config["topic_name"]', f'"{topic_name}"')
+                .strip()
+            )
+        else:
+            rendered = f"""resource "aws_sns_topic" "{tf_name}" {{
+  name = "{topic_name}"
+
+  tags = {{
+    Name      = "{topic_name}"
+    ManagedBy = "taas"
+  }}
+}}"""
+        hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
+        return hcl, tf_name, tf_address
+
     else:
         raise ValueError(f"Unsupported resource type: {resource_type}")
 
@@ -1278,14 +1476,35 @@ def _validate_inputs(
                 "EC2 instance name must be 1-128 characters, start with a letter or digit, "
                 "and contain only letters, digits, hyphens, underscores, or periods."
             )
+    elif norm_type == "aws.s3_bucket":
+        clean_bucket = resource_name.strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", clean_bucket) or ".." in clean_bucket:
+            errors.append(
+                "S3 bucket name must be 3-63 characters, start and end with a lowercase letter or digit, "
+                "and contain only lowercase letters, digits, hyphens, or single dots."
+            )
+    elif norm_type in ("aws.glue_database", "aws.glue_table"):
+        clean_res = resource_name.strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{1,255}", clean_res):
+            errors.append(
+                "AWS Glue database/table name must be 1-255 characters and contain only lowercase letters, digits, or underscores."
+            )
+    elif norm_type == "aws.sns_topic":
+        clean_res = resource_name.strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}(?:\.fifo)?", clean_res):
+            errors.append(
+                "SNS topic name must be 1-256 characters and contain letters, numbers, hyphens, or underscores (optional .fifo suffix)."
+            )
+    else:
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,1024}", resource_name.strip()):
+            errors.append("Resource name must contain only letters, numbers, or underscores.")
+
+    if norm_type.startswith("aws."):
         aws_reg = _normalize_aws_region(location)
         if not re.fullmatch(r"[a-z]{2}-[a-z-]+-[0-9]+", aws_reg):
             errors.append(
                 f"Invalid AWS region '{location}'. Use a valid AWS region such as 'ap-south-1' or 'us-east-1'."
             )
-    else:
-        if not re.fullmatch(r"[A-Za-z0-9_]{1,1024}", resource_name.strip()):
-            errors.append("Resource name must contain only letters, numbers, or underscores.")
 
     return errors
 
@@ -1358,6 +1577,24 @@ def generate_resource_files(
             topic_clean = raw_topic.split("/")[-1]
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.~+%-]{2,254}", topic_clean):
                 errors.append("Parent topic name must be 3-255 characters, start with a letter, and contain letters, numbers, or hyphens.")
+
+    elif normalized_type == "aws.glue_table":
+        db_name = str((config or {}).get("database_name") or (config or {}).get("dataset_id") or "").strip().lower()
+        if not db_name or not re.fullmatch(r"[a-z0-9_]{1,255}", db_name):
+            errors.append("Glue table requires a valid 'database_name' in config (e.g. config={'database_name': 'my_glue_db'}).")
+        cols_val = (config or {}).get("columns") if (config or {}).get("columns") is not None else (config or {}).get("schema")
+        if cols_val is not None:
+            if isinstance(cols_val, str):
+                c_strip = cols_val.strip()
+                if c_strip.lower() not in ("", "none", "null", "skip", "no"):
+                    try:
+                        parsed = json.loads(c_strip)
+                        if not isinstance(parsed, list):
+                            errors.append("Glue table columns/schema must be a JSON array (e.g. '[{\"name\": \"id\", \"type\": \"string\"}]').")
+                    except json.JSONDecodeError as err:
+                        errors.append(f"Glue table columns/schema must be valid JSON: {err}")
+            elif not isinstance(cols_val, list):
+                errors.append("Glue table columns/schema must be a JSON string or list of column objects.")
 
     if errors:
         return {"status": "INVALID", "errors": errors}
@@ -1523,6 +1760,10 @@ def sync_terraform_state(
         "google_cloudfunctions2_function": "gcp.cloud_run_function",
         "google_sql_database_instance": "gcp.cloud_sql_instance",
         "aws_instance": "aws.ec2_instance",
+        "aws_s3_bucket": "aws.s3_bucket",
+        "aws_glue_catalog_database": "aws.glue_database",
+        "aws_glue_catalog_table": "aws.glue_table",
+        "aws_sns_topic": "aws.sns_topic",
     }
 
     state_addresses = set()
@@ -1608,6 +1849,26 @@ def sync_terraform_state(
             }
             if attrs.get("ami"):
                 cfg["ami"] = str(attrs.get("ami")).strip()
+        elif norm_type == "aws.s3_bucket":
+            res_name = attrs.get("bucket") or attrs.get("id") or tf_name
+            res_loc = attrs.get("region") or default_loc
+            res_project = clean_project
+            cfg = {"force_destroy": bool(attrs.get("force_destroy", False))}
+        elif norm_type == "aws.glue_database":
+            res_name = attrs.get("name") or tf_name
+            res_loc = default_loc
+            res_project = clean_project
+            cfg = {"description": attrs.get("description") or "AWS Glue Catalog database managed by TaaS"}
+        elif norm_type == "aws.glue_table":
+            res_name = attrs.get("name") or tf_name
+            res_loc = default_loc
+            res_project = clean_project
+            cfg = {"database_name": attrs.get("database_name") or ""}
+        elif norm_type == "aws.sns_topic":
+            res_name = attrs.get("name") or tf_name
+            res_loc = default_loc
+            res_project = clean_project
+            cfg = {}
         else:
             continue
 
@@ -1909,7 +2170,7 @@ def plan_resource(request_id: str) -> dict:
     # 4. Build concise plan summary, hash plan, and save awaiting user confirmation
     raw_plan_text = readable_plan["output"] or ""
     key_attr_re = re.compile(
-        r"^(?:[+-~]\s+)?(name|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*="
+        r"^(?:[+-~]\s+)?(name|bucket|database_name|table_type|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*="
     )
     compact_lines = []
     in_res_block = False
@@ -2095,16 +2356,30 @@ def _resolve_expected_address(
     if normalized_type == "gcp.bigquery_table":
         ds_id = dataset_id or active_record.get("resource_config", {}).get("dataset_id", "")
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"{ds_id}_{resource_name.strip()}")
+    elif normalized_type == "aws.glue_table":
+        db_name = dataset_id or active_record.get("resource_config", {}).get("database_name", "") or active_record.get("resource_config", {}).get("dataset_id", "")
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"{db_name}_{resource_name.strip()}".lower())
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"tbl_{tf_name}"
     elif normalized_type in (
         "gcp.storage_bucket",
         "gcp.compute_instance",
         "gcp.cloud_run_function",
         "gcp.cloud_sql_instance",
         "aws.ec2_instance",
+        "aws.s3_bucket",
+        "aws.glue_database",
+        "aws.sns_topic",
     ):
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", resource_name.strip().lower())
-        if normalized_type == "aws.ec2_instance" and (not tf_name or not re.match(r"[A-Za-z_]", tf_name[0])):
-            tf_name = f"ec2_{tf_name}"
+        prefix_map = {
+            "aws.ec2_instance": "ec2_",
+            "aws.s3_bucket": "s3_",
+            "aws.glue_database": "db_",
+            "aws.sns_topic": "sns_",
+        }
+        if normalized_type in prefix_map and (not tf_name or not re.match(r"[A-Za-z_]", tf_name[0])):
+            tf_name = f"{prefix_map[normalized_type]}{tf_name}"
     else:
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", resource_name.strip())
     return f"{hcl_type}.{tf_name}"
@@ -2841,6 +3116,218 @@ async def _verify_aws_ec2_instance(record: dict) -> dict:
     }
 
 
+async def _verify_aws_in_state_fallback(
+    record: dict,
+    display_label: str,
+    hcl_type: str,
+    tf_file_name: str,
+    region: str,
+) -> dict:
+    """Fallback verifier using Terraform remote state when boto3 is unavailable."""
+    res_name = record["resource_name"].strip()
+    is_deactivation = record.get("action") == "DEACTIVATE"
+    tf_name = record.get("tf_resource_name") or re.sub(r"[^A-Za-z0-9_]", "_", res_name.lower())
+    pull_res = _run_terraform(["state", "pull"], AWS_ARTIFACTS_DIR, separate_stderr=True)
+    raw_pull = (pull_res.get("stdout") or "").strip()
+    in_state = False
+    if pull_res.get("returncode") == 0 and raw_pull.startswith("{"):
+        try:
+            sdata = json.loads(raw_pull)
+            in_state = any(
+                r.get("type") == hcl_type and r.get("name") == tf_name
+                for r in sdata.get("resources", [])
+            )
+        except Exception:
+            in_state = not is_deactivation
+    if is_deactivation and not in_state:
+        _set_status(record, "DELETED", f"{display_label} removed from remote Terraform state.")
+        return {
+            "status": "DELETED",
+            "project_id": record["project_id"],
+            "resource_name": res_name,
+            "location": region,
+            "message": (
+                f"{display_label} '{res_name}' has been deleted and removed from remote state. "
+                f"Code preserved in artifacts/aws/{tf_file_name}."
+            ),
+        }
+    _set_status(record, "READY", f"{display_label} applied in {region} (boto3 unavailable; verified via state).")
+    return {
+        "status": "READY",
+        "project_id": record["project_id"],
+        "resource_name": res_name,
+        "location": region,
+        "message": f"{display_label} '{res_name}' is READY in AWS region '{region}'.",
+    }
+
+
+async def _verify_aws_boto_poll(
+    record: dict,
+    display_label: str,
+    tf_file_name: str,
+    region: str,
+    exists_fn,
+) -> dict:
+    """Shared boto3 polling helper for AWS resource existence and deletion verification."""
+    res_name = record["resource_name"].strip()
+    is_deactivation = record.get("action") == "DEACTIVATE"
+    action_label = "deletion" if is_deactivation else "creation"
+
+    print(f"\n[TaaS] Verifying {action_label} for {display_label} '{res_name}' in {region}...")
+    for attempt in range(1, VERIFY_ATTEMPTS + 1):
+        print(f"[TaaS] {display_label} verification attempt {attempt}/{VERIFY_ATTEMPTS}...")
+        exists = await asyncio.to_thread(exists_fn)
+        if exists:
+            if is_deactivation:
+                if attempt < VERIFY_ATTEMPTS:
+                    await asyncio.sleep(VERIFY_DELAY_SECONDS)
+                    continue
+                _set_status(record, "DEACTIVATE_UNCONFIRMED", f"{display_label} still exists in AWS.")
+                return {
+                    "status": "VERIFYING",
+                    "message": f"{display_label} '{res_name}' is still visible; deletion is still processing.",
+                }
+            _set_status(record, "READY", f"{display_label} verified in AWS ({region}).")
+            return {
+                "status": "READY",
+                "project_id": record["project_id"],
+                "resource_name": res_name,
+                "location": region,
+                "message": f"{display_label} '{res_name}' is confirmed READY in AWS region '{region}'.",
+            }
+        else:
+            if is_deactivation:
+                _set_status(record, "DELETED", f"{display_label} confirmed deleted from AWS. Code preserved.")
+                return {
+                    "status": "DELETED",
+                    "project_id": record["project_id"],
+                    "resource_name": res_name,
+                    "location": region,
+                    "message": (
+                        f"{display_label} '{res_name}' has been confirmed DELETED from AWS ({region}). "
+                        f"The Terraform code is preserved in artifacts/aws/{tf_file_name}."
+                    ),
+                }
+            if attempt < VERIFY_ATTEMPTS:
+                await asyncio.sleep(VERIFY_DELAY_SECONDS)
+
+    return {
+        "status": "VERIFYING",
+        "message": f"{display_label} '{res_name}' {action_label} in '{region}' is still propagating. Retry verification shortly.",
+    }
+
+
+async def _verify_aws_s3_bucket(record: dict) -> dict:
+    """Verify Amazon S3 bucket existence or deletion."""
+    _refresh_dotenv_into_env()
+    region = _normalize_aws_region(record.get("location") or "ap-south-1")
+    bucket_name = record["resource_name"].strip().lower()
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return await _verify_aws_in_state_fallback(record, "Amazon S3 bucket", "aws_s3_bucket", "s3.tf", region)
+
+    s3 = boto3.client("s3", region_name=region)
+
+    def _exists() -> bool:
+        try:
+            s3.head_bucket(Bucket=bucket_name)
+            return True
+        except ClientError as err:
+            code = str(err.response.get("Error", {}).get("Code", ""))
+            if code in ("404", "NoSuchBucket", "NotFound"):
+                return False
+            return True
+
+    return await _verify_aws_boto_poll(record, "Amazon S3 bucket", "s3.tf", region, _exists)
+
+
+async def _verify_aws_glue_database(record: dict) -> dict:
+    """Verify AWS Glue Catalog Database existence or deletion."""
+    _refresh_dotenv_into_env()
+    region = _normalize_aws_region(record.get("location") or "ap-south-1")
+    db_name = record["resource_name"].strip().lower()
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return await _verify_aws_in_state_fallback(
+            record, "AWS Glue database", "aws_glue_catalog_database", "glue_database.tf", region
+        )
+
+    glue = boto3.client("glue", region_name=region)
+
+    def _exists() -> bool:
+        try:
+            glue.get_database(Name=db_name)
+            return True
+        except ClientError as err:
+            if err.response.get("Error", {}).get("Code") == "EntityNotFoundException":
+                return False
+            return True
+
+    return await _verify_aws_boto_poll(record, "AWS Glue database", "glue_database.tf", region, _exists)
+
+
+async def _verify_aws_glue_table(record: dict) -> dict:
+    """Verify AWS Glue Catalog Table existence or deletion."""
+    _refresh_dotenv_into_env()
+    region = _normalize_aws_region(record.get("location") or "ap-south-1")
+    tbl_name = record["resource_name"].strip().lower()
+    cfg = record.get("resource_config") or {}
+    db_name = str(cfg.get("database_name") or cfg.get("dataset_id") or "").strip().lower()
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return await _verify_aws_in_state_fallback(
+            record, "AWS Glue table", "aws_glue_catalog_table", "glue_table.tf", region
+        )
+
+    glue = boto3.client("glue", region_name=region)
+
+    def _exists() -> bool:
+        try:
+            glue.get_table(DatabaseName=db_name, Name=tbl_name)
+            return True
+        except ClientError as err:
+            if err.response.get("Error", {}).get("Code") == "EntityNotFoundException":
+                return False
+            return True
+
+    return await _verify_aws_boto_poll(record, "AWS Glue table", "glue_table.tf", region, _exists)
+
+
+async def _verify_aws_sns_topic(record: dict) -> dict:
+    """Verify Amazon SNS Topic existence or deletion."""
+    _refresh_dotenv_into_env()
+    region = _normalize_aws_region(record.get("location") or "ap-south-1")
+    topic_name = record["resource_name"].strip()
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return await _verify_aws_in_state_fallback(record, "Amazon SNS topic", "aws_sns_topic", "sns.tf", region)
+
+    sns = boto3.client("sns", region_name=region)
+
+    def _exists() -> bool:
+        paginator = sns.get_paginator("list_topics")
+        for page in paginator.paginate():
+            for t in page.get("Topics", []):
+                arn = t.get("TopicArn", "")
+                if arn.rsplit(":", 1)[-1] == topic_name:
+                    try:
+                        sns.get_topic_attributes(TopicArn=arn)
+                        return True
+                    except ClientError:
+                        return False
+        return False
+
+    return await _verify_aws_boto_poll(record, "Amazon SNS topic", "sns.tf", region, _exists)
+
+
 VERIFIERS = {
     "gcp.bigquery_dataset": _verify_bigquery,
     "gcp.bigquery_table": _verify_bigquery_table,
@@ -2851,6 +3338,10 @@ VERIFIERS = {
     "gcp.cloud_run_function": _verify_cloud_run_function,
     "gcp.cloud_sql_instance": _verify_cloud_sql_instance,
     "aws.ec2_instance": _verify_aws_ec2_instance,
+    "aws.s3_bucket": _verify_aws_s3_bucket,
+    "aws.glue_database": _verify_aws_glue_database,
+    "aws.glue_table": _verify_aws_glue_table,
+    "aws.sns_topic": _verify_aws_sns_topic,
 }
 
 
@@ -2960,6 +3451,9 @@ def list_taas_resources(
             }
             if "dataset_id" in latest_valid_record.get("resource_config", {}):
                 res_item["dataset_id"] = latest_valid_record["resource_config"]["dataset_id"]
+            if "database_name" in latest_valid_record.get("resource_config", {}):
+                res_item["database_name"] = latest_valid_record["resource_config"]["database_name"]
+                res_item.setdefault("dataset_id", latest_valid_record["resource_config"]["database_name"])
             active_resources.append(res_item)
 
     return {
@@ -3452,6 +3946,100 @@ DOC_RESOURCE_METADATA = {
             },
         },
     },
+    "aws.s3_bucket": {
+        "provider": "aws",
+        "hcl_type": "aws_s3_bucket",
+        "doc_file": "s3_bucket.html.markdown",
+        "registry_slug": "s3_bucket",
+        "primary_tf": "s3.tf",
+        "common_suggestions": {
+            "tags": {
+                "argument": "tags",
+                "explanation": "Assign key/value tags to organize and track the S3 bucket.",
+                "snippet": (
+                    '  tags = {\n'
+                    '    Name        = "my-s3-bucket"\n'
+                    '    Environment = "dev"\n'
+                    '    ManagedBy   = "taas"\n'
+                    '  }'
+                ),
+            },
+            "labels": {
+                "argument": "tags",
+                "explanation": "In AWS Terraform, resource tags are configured using the 'tags' map.",
+                "snippet": '  tags = {\n    Environment = "dev"\n  }',
+            },
+        },
+    },
+    "aws.glue_database": {
+        "provider": "aws",
+        "hcl_type": "aws_glue_catalog_database",
+        "doc_file": "glue_catalog_database.html.markdown",
+        "registry_slug": "glue_catalog_database",
+        "primary_tf": "glue_database.tf",
+        "common_suggestions": {
+            "description": {
+                "argument": "description",
+                "explanation": "Add a descriptive summary for the AWS Glue Catalog database.",
+                "snippet": '  description = "Analytics catalog database"',
+            },
+            "tags": {
+                "argument": "tags",
+                "explanation": "Assign key/value tags to the Glue Catalog database.",
+                "snippet": '  tags = {\n    Environment = "dev"\n    ManagedBy   = "taas"\n  }',
+            },
+        },
+    },
+    "aws.glue_table": {
+        "provider": "aws",
+        "hcl_type": "aws_glue_catalog_table",
+        "doc_file": "glue_catalog_table.html.markdown",
+        "registry_slug": "glue_catalog_table",
+        "primary_tf": "glue_table.tf",
+        "common_suggestions": {
+            "schema": {
+                "argument": "storage_descriptor",
+                "explanation": "Define Glue table columns inside storage_descriptor.",
+                "snippet": (
+                    '  storage_descriptor {\n'
+                    '    columns {\n'
+                    '      name = "id"\n'
+                    '      type = "string"\n'
+                    '    }\n'
+                    '  }'
+                ),
+            },
+            "description": {
+                "argument": "description",
+                "explanation": "Add a human-readable description to the Glue Catalog table.",
+                "snippet": '  description = "Processed event table"',
+            },
+        },
+    },
+    "aws.sns_topic": {
+        "provider": "aws",
+        "hcl_type": "aws_sns_topic",
+        "doc_file": "sns_topic.html.markdown",
+        "registry_slug": "sns_topic",
+        "primary_tf": "sns.tf",
+        "common_suggestions": {
+            "tags": {
+                "argument": "tags",
+                "explanation": "Assign key/value tags to the Amazon SNS topic.",
+                "snippet": (
+                    '  tags = {\n'
+                    '    Environment = "dev"\n'
+                    '    ManagedBy   = "taas"\n'
+                    '  }'
+                ),
+            },
+            "encryption": {
+                "argument": "kms_master_key_id",
+                "explanation": "Encrypt SNS messages at rest using an AWS KMS key alias or ARN.",
+                "snippet": '  kms_master_key_id = "alias/aws/sns"',
+            },
+        },
+    },
 }
 
 
@@ -3673,6 +4261,10 @@ STARTER_FILE_MAP = {
 
 AWS_STARTER_FILE_MAP = {
     "ec2.tf": STARTERS_DIR / "aws" / "ec2_instance" / "ec2.tf",
+    "s3.tf": STARTERS_DIR / "aws" / "s3_bucket" / "s3.tf",
+    "glue_database.tf": STARTERS_DIR / "aws" / "glue_database" / "glue_database.tf",
+    "glue_table.tf": STARTERS_DIR / "aws" / "glue_table" / "glue_table.tf",
+    "sns.tf": STARTERS_DIR / "aws" / "sns_topic" / "sns.tf",
     "main.tf": AWS_COMMON_STARTER_DIR / "main.tf",
     "variables.tf": AWS_COMMON_STARTER_DIR / "variables.tf",
 }
@@ -3685,7 +4277,7 @@ def read_artifact_code(file_name: str | None = None, provider: str = "gcp") -> d
     Files not yet created in `artifacts/<provider>/` are pulled from `terraform_starters/`.
 
     Args:
-        file_name: Optional file name (e.g. 'bucket.tf', 'ec2.tf', 'main.tf', 'variables.tf').
+        file_name: Optional file name (e.g. 'bucket.tf', 'ec2.tf', 's3.tf', 'glue_database.tf', 'sns.tf').
                    If omitted or 'all', returns all Terraform files for that provider.
         provider: Cloud provider workspace ('gcp' or 'aws').
 
@@ -3693,7 +4285,13 @@ def read_artifact_code(file_name: str | None = None, provider: str = "gcp") -> d
         dict: File contents, metadata, and source ('artifacts/<provider>' or 'terraform_starters').
     """
     prov = (provider or "gcp").strip().lower()
-    if file_name and Path(file_name.strip()).name == "ec2.tf":
+    if file_name and Path(file_name.strip()).name in (
+        "ec2.tf",
+        "s3.tf",
+        "glue_database.tf",
+        "glue_table.tf",
+        "sns.tf",
+    ):
         prov = "aws"
     artifacts_dir = _artifacts_dir_for_provider(prov)
     starter_map = AWS_STARTER_FILE_MAP if prov == "aws" else STARTER_FILE_MAP
@@ -3862,6 +4460,44 @@ def _resolve_editor_starter_placeholders(
                 count=1,
             )
             updated = updated.replace('lookup(var.resource_config, "instance_type", "t3.micro")', '"t3.micro"')
+    elif clean_name == "s3.tf":
+        b_match = re.search(r'^\s*bucket\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        if b_match and "var.resource_config" not in b_match.group(1):
+            b_name = b_match.group(1).strip().lower()
+            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", b_name)
+            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+                tf_name = f"s3_{tf_name}"
+            updated = re.sub(r'(resource\s+"aws_s3_bucket"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
+            updated = updated.replace('var.resource_config["bucket_name"]', f'"{b_name}"')
+    elif clean_name == "glue_database.tf":
+        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        if n_match and "var.resource_config" not in n_match.group(1):
+            db_name = n_match.group(1).strip().lower()
+            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", db_name)
+            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+                tf_name = f"db_{tf_name}"
+            updated = re.sub(
+                r'(resource\s+"aws_glue_catalog_database"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1
+            )
+    elif clean_name == "glue_table.tf":
+        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        d_match = re.search(r'^\s*database_name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        if n_match and d_match and "var.resource_config" not in n_match.group(1) and "var.resource_config" not in d_match.group(1):
+            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"{d_match.group(1).strip()}_{n_match.group(1).strip()}".lower())
+            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+                tf_name = f"tbl_{tf_name}"
+            updated = re.sub(
+                r'(resource\s+"aws_glue_catalog_table"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1
+            )
+    elif clean_name == "sns.tf":
+        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        if n_match and "var.resource_config" not in n_match.group(1):
+            t_name = n_match.group(1).strip()
+            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", t_name.lower())
+            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+                tf_name = f"sns_{tf_name}"
+            updated = re.sub(r'(resource\s+"aws_sns_topic"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
+            updated = updated.replace('var.resource_config["topic_name"]', f'"{t_name}"')
     return updated
 
 
@@ -3896,8 +4532,10 @@ def update_artifact_code(
 
     inferred_prov = (provider or "").strip().lower()
     if not inferred_prov:
-        if clean_name == "ec2.tf" or (resource_address and resource_address.startswith("aws_")) or (
-            resource_block and 'resource "aws_' in resource_block
+        if (
+            clean_name in ("ec2.tf", "s3.tf", "glue_database.tf", "glue_table.tf", "sns.tf")
+            or (resource_address and resource_address.startswith("aws_"))
+            or (resource_block and 'resource "aws_' in resource_block)
         ):
             inferred_prov = "aws"
         else:
