@@ -37,6 +37,7 @@ if not os.getenv("GEMINI_API_KEY"):
     os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "TRUE")
 
 from taas_agent.tools.tools import (
+    ACTIVE_PROVIDER_CONTEXT,
     AWS_ARTIFACTS_DIR,
     GCP_ARTIFACTS_DIR,
     REQUESTS_DIR,
@@ -202,7 +203,7 @@ def dataops_chat(req: DataOpsChatRequest):
 
 TAAS_CHAT_SYSTEM_INSTRUCTION = """
 You are the Terraform-as-a-Service (TaaS) Cloud Infrastructure Assistant.
-Help developers provision, customize, plan, deactivate, and recreate Google Cloud resources.
+Help developers provision, customize, plan, deactivate, and recreate multi-cloud (GCP and AWS) infrastructure resources.
 
 Supported resources (starter templates in `terraform_starters/`, created artifacts in `artifacts/<provider>/`, remote state in GCS bucket `taas/<project_id>/<provider>`):
 - GCP:
@@ -220,6 +221,7 @@ Supported resources (starter templates in `terraform_starters/`, created artifac
   - AWS Glue Catalog Database (`aws.glue_database`): `glue_database.tf`
   - AWS Glue Catalog Table (`aws.glue_table`): `glue_table.tf` (pass `config={"database_name": db_name, "columns": cols_json}`)
   - Amazon SNS Topic (`aws.sns_topic`): `sns.tf`
+  - Amazon SNS Subscription (`aws.sns_subscription`): `sns_subscription.tf` (pass `config={"topic": topic_name_or_arn, "protocol": "email|sqs|https|lambda", "endpoint": "..."}`)
 
 WORKFLOW:
 1. CREATE & PLAN:
@@ -227,6 +229,7 @@ WORKFLOW:
    - For BigQuery tables and AWS Glue tables, ask if the user wants to provide a JSON schema/columns list or create without columns.
    - Call `generate_resource_files` ONCE to pull from `terraform_starters/` and write the resource block into `artifacts/<provider>/<file>.tf` (do NOT also call `update_artifact_code` for the same create request unless customizing attributes later).
    - If `plan_resource(request_id)` is also called in the same turn (e.g., 1-Click TaaS or when the user asks to create and plan), DO NOT print two separate code blocks. State that the **Terraform Plan is ready**, show the HCL / plan code block **ONLY ONCE** (without `# --- START` / `# --- END` marker comments), and tell the user to use the **Approval Gate (`apply` / `dont apply`)** below to confirm or cancel.
+   - CRITICAL APPROVAL RULE: You do NOT have a tool to run `terraform apply`. Never claim a resource was created, applied, or deployed when the user types "apply" or "approve" in chat. Always direct the user to click the **Approval Gate (`apply` / `dont apply`)** buttons shown in the UI below the plan.
    - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Pre-Plan Code Editor** or click **Plan** when ready.
    - When asked how to configure an attribute (e.g. "how to add tags/labels or lifecycle rules"), call `lookup_terraform_docs` (fetches live docs with zero cache) and suggest the HCL snippet.
    - When asked to modify code via chat, call `update_artifact_code`.
@@ -235,7 +238,10 @@ WORKFLOW:
    - Call `plan_deactivate_resource` to comment out (`#`) the resource block in `artifacts/gcp/` and generate a destroy plan. State that the deactivation plan is ready and show the concise plan summary block only once.
 3. RECREATE:
    - Call `plan_recreate_resource` to uncomment the resource block and generate a creation plan.
-4. LIST / STATUS:
+4. LIST / STATUS & CLOUD CONTEXT:
+   - Respect the `[Active Cloud Workspace: <GCP|AWS>]` header on each message.
+   - When `AWS` is active, ALWAYS pass `provider="aws"` to `list_taas_resources(provider="aws")` and `read_artifact_code(provider="aws")`, and ONLY discuss AWS resources (EC2, S3, Glue, SNS Topic, SNS Subscription) under AWS Account ID `747332453122` (GCS remote state project `solar-dialect-264808`). NEVER confuse AWS SNS topics with GCP Pub/Sub topics (`error-notification`).
+   - When `GCP` is active, pass `provider="gcp"` to `list_taas_resources(provider="gcp")` and `read_artifact_code(provider="gcp")`.
    - Use `list_taas_resources` and `get_request_status`.
 """
 
@@ -273,8 +279,17 @@ def _get_latest_request_info() -> dict:
     records.sort(key=lambda r: r.get("updated_at", ""), reverse=True)
     latest = records[0]
     primary_tf = Path(latest.get("primary_tf_file", "")).name if latest.get("primary_tf_file") else None
+    latest_rtype = latest.get("resource_type") or ""
+    latest_provider = latest.get("provider") or SUPPORTED_RESOURCES.get(latest_rtype, {}).get(
+        "provider", "aws" if latest_rtype.startswith("aws.") else "gcp"
+    )
     pending_plan = None
     if latest.get("status") == "AWAITING_APPROVAL":
+        scope_label = (
+            f"AWS 747332453122 ({latest.get('location') or 'ap-south-1'})"
+            if latest_provider == "aws"
+            else latest.get("project_id")
+        )
         pending_plan = {
             "plan_id": latest["request_id"],
             "request_id": latest["request_id"],
@@ -284,19 +299,17 @@ def _get_latest_request_info() -> dict:
             "resource_type": latest.get("resource_type"),
             "resource_name": latest.get("resource_name"),
             "project_id": latest.get("project_id"),
+            "provider": latest_provider,
             "plan_summary": (
                 f"{latest.get('action', 'CREATE')} {latest.get('resource_type')} "
-                f"'{latest.get('resource_name')}' in {latest.get('project_id')}"
+                f"'{latest.get('resource_name')}' in {scope_label}"
             ),
             "plan_output": (latest.get("plan_summary") or "")[:15000],
         }
-    latest_rtype = latest.get("resource_type") or ""
-    latest_provider = latest.get("provider") or SUPPORTED_RESOURCES.get(latest_rtype, {}).get(
-        "provider", "aws" if latest_rtype.startswith("aws.") else "gcp"
-    )
     return {
         "latest_request_id": latest.get("request_id"),
         "latest_status": latest.get("status"),
+        "latest_updated_at": latest.get("updated_at"),
         "active_file": primary_tf,
         "active_provider": latest_provider,
         "pending_plan": pending_plan,
@@ -317,6 +330,7 @@ def _infer_provider(
         "glue_database.tf",
         "glue_table.tf",
         "sns.tf",
+        "sns_subscription.tf",
     ):
         return "aws"
     if resource_category and resource_category.strip().lower() in (
@@ -327,6 +341,7 @@ def _infer_provider(
         "glue_database",
         "glue_table",
         "sns_topic",
+        "sns_subscription",
         "sns",
     ):
         return "aws"
@@ -360,6 +375,7 @@ def _ensure_request_record_for_file(
         "glue_database.tf": "aws.glue_database",
         "glue_table.tf": "aws.glue_table",
         "sns.tf": "aws.sns_topic",
+        "sns_subscription.tf": "aws.sns_subscription",
     }
     rtype = file_to_rtype.get(target_file)
     if not rtype:
@@ -412,6 +428,13 @@ def _ensure_request_record_for_file(
         if matched_res_name:
             req_id = str(uuid4())
             expected_address = f"{c_hcl_type}.{c_tf_name}"
+            deact_cfg = dict(active_names_in_cat[matched_res_name].get("resource_config") or {})
+            if rtype == "aws.sns_subscription" and not deact_cfg:
+                c_slice = text[cm.start() : cm.start() + 600]
+                for attr_k in ("topic_arn", "protocol", "endpoint"):
+                    am = re.search(rf'^\s*#?\s*{attr_k}\s*=\s*"([^"]+)"', c_slice, re.MULTILINE)
+                    if am:
+                        deact_cfg[attr_k] = am.group(1).strip()
             record = {
                 "request_id": req_id,
                 "action": "DEACTIVATE",
@@ -420,7 +443,7 @@ def _ensure_request_record_for_file(
                 "resource_name": matched_res_name,
                 "project_id": project_id,
                 "location": active_names_in_cat[matched_res_name].get("location") or location,
-                "resource_config": {},
+                "resource_config": deact_cfg,
                 "artifact_directory": str(artifacts_dir.resolve()),
                 "primary_tf_file": str(tf_path.resolve()),
                 "expected_address": expected_address,
@@ -477,6 +500,18 @@ def _ensure_request_record_for_file(
     loc_match = re.search(r'^\s*(?:zone|region|aws_region|location)\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
     block_location = loc_match.group(1) if loc_match else location
 
+    parsed_config: dict = {}
+    if rtype == "aws.sns_subscription":
+        t_arn_m = re.search(r'^\s*topic_arn\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
+        proto_m = re.search(r'^\s*protocol\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
+        endp_m = re.search(r'^\s*endpoint\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
+        if t_arn_m:
+            parsed_config["topic_arn"] = t_arn_m.group(1).strip()
+        if proto_m:
+            parsed_config["protocol"] = proto_m.group(1).strip()
+        if endp_m:
+            parsed_config["endpoint"] = endp_m.group(1).strip()
+
     # Reuse existing ARTIFACTS_READY record if it already points to this exact address & file
     info = _get_latest_request_info()
     if (
@@ -496,7 +531,7 @@ def _ensure_request_record_for_file(
         "resource_name": cloud_name,
         "project_id": project_id,
         "location": block_location,
-        "resource_config": {},
+        "resource_config": parsed_config,
         "artifact_directory": str(artifacts_dir.resolve()),
         "primary_tf_file": str(tf_path.resolve()),
         "expected_address": expected_address,
@@ -540,36 +575,65 @@ def taas_chat(req: TaaSChatRequest):
             ("us-central1", "gemini-2.0-flash"),
         ]
 
+        active_prov = _infer_provider(explicit=req.provider)
+        aws_region = _normalize_aws_region(os.getenv("AWS_DEFAULT_REGION") or "ap-south-1")
+        gcp_region = os.getenv("TAAS_DEFAULT_REGION", "asia-south2").strip()
+        ctx_banner = (
+            f"[Active Cloud Workspace: AWS | AWS Account ID: 747332453122 | Default Region: {aws_region} | GCS State Project: {project}]"
+            if active_prov == "aws"
+            else f"[Active Cloud Workspace: GCP | GCP Project: {project} | Default Region: {gcp_region}]"
+        )
+        agent_message = f"{ctx_banner}\n{req.message}"
+        before_info = _get_latest_request_info()
+        before_marker = (before_info.get("latest_request_id"), before_info.get("latest_updated_at"))
+
         response = None
         last_err = None
-
-        if req.session_id in _TAAS_SESSIONS:
-            try:
-                response = _TAAS_SESSIONS[req.session_id].send_message(req.message)
-            except Exception as session_err:
-                last_err = session_err
-                _TAAS_SESSIONS.pop(req.session_id, None)
-
-        if response is None:
-            for loc, mdl in candidates:
+        ctx_token = ACTIVE_PROVIDER_CONTEXT.set(active_prov)
+        try:
+            if req.session_id in _TAAS_SESSIONS:
                 try:
-                    if api_key:
-                        client = genai.Client(api_key=api_key)
-                    else:
-                        client = genai.Client(vertexai=True, project=project, location=loc)
-                    chat_session = client.chats.create(model=mdl, config=chat_config)
-                    response = chat_session.send_message(req.message)
-                    _TAAS_SESSIONS[req.session_id] = chat_session
-                    break
-                except Exception as attempt_err:
-                    last_err = attempt_err
-                    continue
+                    response = _TAAS_SESSIONS[req.session_id].send_message(agent_message)
+                except Exception as session_err:
+                    last_err = session_err
+                    _TAAS_SESSIONS.pop(req.session_id, None)
+
+            if response is None:
+                for loc, mdl in candidates:
+                    try:
+                        if api_key:
+                            client = genai.Client(api_key=api_key)
+                        else:
+                            client = genai.Client(vertexai=True, project=project, location=loc)
+                        chat_session = client.chats.create(model=mdl, config=chat_config)
+                        response = chat_session.send_message(agent_message)
+                        _TAAS_SESSIONS[req.session_id] = chat_session
+                        break
+                    except Exception as attempt_err:
+                        last_err = attempt_err
+                        continue
+        finally:
+            ACTIVE_PROVIDER_CONTEXT.reset(ctx_token)
 
         if response is None:
             raise last_err or RuntimeError("All Gemini model endpoints failed.")
 
         req_info = _get_latest_request_info()
-        prov = req_info.get("active_provider") or _infer_provider(explicit=req.provider)
+        after_marker = (req_info.get("latest_request_id"), req_info.get("latest_updated_at"))
+        request_changed = after_marker != before_marker and bool(req_info.get("latest_request_id"))
+        prov = (
+            req_info.get("active_provider")
+            if request_changed and req_info.get("active_provider")
+            else active_prov
+        )
+        if not request_changed and req_info.get("active_provider") != prov:
+            req_info = {
+                **req_info,
+                "active_provider": prov,
+                "active_file": None,
+                "pending_plan": None,
+                "pending_approval": None,
+            }
         artifacts_data = read_artifact_code(provider=prov)
 
         return {
@@ -737,6 +801,7 @@ async def trigger_apply(req: ApprovePlanRequest):
         "status": "SUCCESS",
         "plan_id": request_id,
         "request_id": request_id,
+        "active_file": pending.get("active_file") or info.get("active_file"),
         "apply_output": apply_res.get("apply_summary", ""),
         "verify_result": verify_res,
         "message": verify_res.get("message") or apply_res.get("message"),
@@ -770,6 +835,7 @@ def get_resources(
         "glue_database": [],
         "glue_table": [],
         "sns_topic": [],
+        "sns_subscription": [],
     }
     deactivated_by_cat: dict[str, list] = {
         "storage_bucket": [],
@@ -785,6 +851,7 @@ def get_resources(
         "glue_database": [],
         "glue_table": [],
         "sns_topic": [],
+        "sns_subscription": [],
     }
     active_count = 0
 

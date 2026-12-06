@@ -10,6 +10,7 @@ These tools are cloud- and resource-agnostic. They support the full resource lif
 """
 
 import asyncio
+import contextvars
 import hashlib
 import io
 import json
@@ -38,6 +39,10 @@ VERIFY_DELAY_SECONDS = 5
 
 GCP_ARTIFACTS_DIR = ARTIFACTS_DIR / "gcp"
 AWS_ARTIFACTS_DIR = ARTIFACTS_DIR / "aws"
+
+ACTIVE_PROVIDER_CONTEXT: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "taas_active_provider", default=None
+)
 
 
 def _artifacts_dir_for_provider(provider: str = "gcp") -> Path:
@@ -178,6 +183,15 @@ SUPPORTED_RESOURCES = {
         "name_param": "topic_name",
         "description": "Amazon SNS Topic",
     },
+    "aws.sns_subscription": {
+        "provider": "aws",
+        "short_name": "sns_subscription",
+        "starter_dir": STARTERS_DIR / "aws" / "sns_subscription",
+        "primary_tf": "sns_subscription.tf",
+        "resource_type_hcl": "aws_sns_topic_subscription",
+        "name_param": "subscription_name",
+        "description": "Amazon SNS Topic Subscription",
+    },
 }
 
 
@@ -240,6 +254,11 @@ def _normalize_resource_type(resource_type: str) -> str:
         "aws_sns": "aws.sns_topic",
         "aws_sns_topic": "aws.sns_topic",
         "aws.sns": "aws.sns_topic",
+        "sns_subscription": "aws.sns_subscription",
+        "aws_sns_subscription": "aws.sns_subscription",
+        "aws_sns_topic_subscription": "aws.sns_subscription",
+        "sns_topic_subscription": "aws.sns_subscription",
+        "aws.sns_topic_subscription": "aws.sns_subscription",
     }
     if cleaned in aliases:
         return aliases[cleaned]
@@ -974,6 +993,40 @@ def _build_resource_hcl(
         hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
         return hcl, tf_name, tf_address
 
+    elif resource_type == "aws.sns_subscription":
+        sub_name = clean_name
+        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", sub_name.lower())
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"snssub_{tf_name}"
+        tf_address = f"aws_sns_topic_subscription.{tf_name}"
+
+        raw_topic = str(config.get("topic_arn") or config.get("topic") or config.get("topic_name") or "").strip()
+        endpoint = str(config.get("endpoint") or "").strip()
+        protocol = _infer_sns_protocol(str(config.get("protocol") or ""), endpoint)
+        topic_expr, is_hcl_ref = _resolve_sns_topic_arn(raw_topic, clean_location)
+        topic_hcl_val = topic_expr if is_hcl_ref else f'"{topic_expr}"'
+
+        starter_file = STARTERS_DIR / "aws" / "sns_subscription" / "sns_subscription.tf"
+        if starter_file.is_file():
+            template = starter_file.read_text(encoding="utf-8")
+            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
+            template = "\n".join(template_lines).strip()
+            rendered = (
+                template.replace('"requested"', f'"{tf_name}"')
+                .replace('var.resource_config["topic_arn"]', topic_hcl_val)
+                .replace('var.resource_config["protocol"]', f'"{protocol}"')
+                .replace('var.resource_config["endpoint"]', f'"{endpoint}"')
+                .strip()
+            )
+        else:
+            rendered = f"""resource "aws_sns_topic_subscription" "{tf_name}" {{
+  topic_arn = {topic_hcl_val}
+  protocol  = "{protocol}"
+  endpoint  = "{endpoint}"
+}}"""
+        hcl = f"# --- START: {tf_address} ---\n{rendered}\n# --- END: {tf_address} ---"
+        return hcl, tf_name, tf_address
+
     else:
         raise ValueError(f"Unsupported resource type: {resource_type}")
 
@@ -1291,6 +1344,85 @@ def _get_terraform_binary() -> str | None:
     return ensure_terraform_binary()
 
 
+def _infer_sns_protocol(explicit_protocol: str, endpoint: str) -> str:
+    """Infer AWS SNS subscription protocol from endpoint when not explicitly provided."""
+    proto = (explicit_protocol or "").strip().lower()
+    if proto:
+        return proto
+    ep = (endpoint or "").strip()
+    if "@" in ep and not ep.startswith("arn:"):
+        return "email"
+    if ep.startswith("https://"):
+        return "https"
+    if ep.startswith("http://"):
+        return "http"
+    if ":sqs:" in ep:
+        return "sqs"
+    if ":lambda:" in ep:
+        return "lambda"
+    if ep.startswith("+") and ep[1:].replace("-", "").isdigit():
+        return "sms"
+    return "email"
+
+
+_SNS_TOPIC_ARN_RE = re.compile(
+    r"^arn:aws:sns:[a-z]{2}-[a-z-]+-[0-9]+:\d{12}:[A-Za-z0-9_-]{1,256}(?:\.fifo)?$"
+)
+
+
+def _resolve_sns_topic_arn(topic_ref: str, region: str) -> tuple[str, bool]:
+    """Resolve an SNS topic name or ARN into a Terraform value + whether it is an unquoted HCL ref."""
+    clean_ref = (topic_ref or "").strip()
+    if clean_ref.startswith("aws_sns_topic.") and clean_ref.endswith(".arn"):
+        return clean_ref, True
+    if _SNS_TOPIC_ARN_RE.fullmatch(clean_ref):
+        return clean_ref, False
+
+    # If a 7-part subscription ARN was pasted by mistake, strip the trailing subscription UUID
+    if clean_ref.startswith("arn:aws:sns:") and len(clean_ref.split(":")) >= 7:
+        parts = clean_ref.split(":")
+        candidate_arn = ":".join(parts[:6])
+        if _SNS_TOPIC_ARN_RE.fullmatch(candidate_arn):
+            return candidate_arn, False
+
+    topic_short = clean_ref.rsplit(":", 1)[-1].strip()
+    topic_tf = re.sub(r"[^A-Za-z0-9_]", "_", topic_short.lower())
+    if not topic_tf or not re.match(r"[A-Za-z_]", topic_tf[0]):
+        topic_tf = f"sns_{topic_tf}"
+
+    # 1. Try live AWS SNS list_topics + STS account lookup
+    _refresh_dotenv_into_env()
+    try:
+        import boto3
+
+        sns_client = boto3.client("sns", region_name=region)
+        for page in sns_client.get_paginator("list_topics").paginate():
+            for t in page.get("Topics", []):
+                arn = t.get("TopicArn", "")
+                if arn.rsplit(":", 1)[-1] == topic_short:
+                    return arn, False
+
+        acct = boto3.client("sts", region_name=region).get_caller_identity()["Account"]
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,256}(?:\.fifo)?", topic_short):
+            return f"arn:aws:sns:{region}:{acct}:{topic_short}", False
+    except Exception:
+        pass
+
+    # 2. Fallback: reference aws_sns_topic.<topic_tf>.arn if active in artifacts/aws/sns.tf
+    sns_tf = AWS_ARTIFACTS_DIR / "sns.tf"
+    if sns_tf.is_file():
+        sns_text = sns_tf.read_text(encoding="utf-8")
+        if re.search(rf'^\s*resource\s+"aws_sns_topic"\s+"{re.escape(topic_tf)}"', sns_text, re.MULTILINE):
+            return f"aws_sns_topic.{topic_tf}.arn", True
+
+    # 3. Last resort: use AWS_ACCOUNT_ID env if topic_short is a valid SNS topic name
+    env_acct = (os.getenv("AWS_ACCOUNT_ID") or "").strip()
+    if re.fullmatch(r"\d{12}", env_acct) and re.fullmatch(r"[A-Za-z0-9_-]{1,256}(?:\.fifo)?", topic_short):
+        return f"arn:aws:sns:{region}:{env_acct}:{topic_short}", False
+
+    return clean_ref, False
+
+
 def _refresh_dotenv_into_env() -> None:
     """Reload non-empty credentials/settings from project `.env` so running workers pick up edits."""
     env_file = PROJECT_ROOT / ".env"
@@ -1489,11 +1621,11 @@ def _validate_inputs(
             errors.append(
                 "AWS Glue database/table name must be 1-255 characters and contain only lowercase letters, digits, or underscores."
             )
-    elif norm_type == "aws.sns_topic":
+    elif norm_type in ("aws.sns_topic", "aws.sns_subscription"):
         clean_res = resource_name.strip()
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}(?:\.fifo)?", clean_res):
             errors.append(
-                "SNS topic name must be 1-256 characters and contain letters, numbers, hyphens, or underscores (optional .fifo suffix)."
+                "SNS resource name must be 1-256 characters and contain letters, numbers, hyphens, or underscores."
             )
     else:
         if not re.fullmatch(r"[A-Za-z0-9_]{1,1024}", resource_name.strip()):
@@ -1546,9 +1678,16 @@ def generate_resource_files(
     effective_location = (
         _normalize_aws_region(location) if provider == "aws" else location.strip()
     )
+    effective_project = (project_id or "").strip()
+    if provider == "aws" and (not effective_project or re.fullmatch(r"\d{12}", effective_project)):
+        effective_project = (
+            os.getenv("GOOGLE_CLOUD_PROJECT")
+            or os.getenv("PROJECT_ID")
+            or "solar-dialect-264808"
+        ).strip()
 
     errors = _validate_inputs(
-        project_id, effective_location, resource_name, resource_type=normalized_type
+        effective_project, effective_location, resource_name, resource_type=normalized_type
     )
     if normalized_type == "gcp.bigquery_table":
         ds_id = str((config or {}).get("dataset_id", "")).strip()
@@ -1596,6 +1735,27 @@ def generate_resource_files(
             elif not isinstance(cols_val, list):
                 errors.append("Glue table columns/schema must be a JSON string or list of column objects.")
 
+    elif normalized_type == "aws.sns_subscription":
+        raw_topic = str((config or {}).get("topic_arn") or (config or {}).get("topic") or (config or {}).get("topic_name") or "").strip()
+        endpoint = str((config or {}).get("endpoint") or "").strip()
+        protocol = _infer_sns_protocol(str((config or {}).get("protocol") or ""), endpoint)
+        valid_protocols = {"email", "email-json", "sqs", "lambda", "http", "https", "sms", "firehose", "application"}
+        if not raw_topic:
+            errors.append("SNS subscription requires 'topic' or 'topic_arn' in config (e.g. config={'topic': 'order-events', 'protocol': 'email', 'endpoint': 'dev@example.com'}).")
+        if not endpoint:
+            errors.append("SNS subscription requires 'endpoint' in config (e.g. email address, SQS queue ARN, or HTTPS URL).")
+        if protocol not in valid_protocols:
+            errors.append(f"Unsupported SNS protocol '{protocol}'. Supported: {', '.join(sorted(valid_protocols))}.")
+        if raw_topic and not raw_topic.startswith("arn:aws:sns:"):
+            resolved_arn, is_ref = _resolve_sns_topic_arn(raw_topic, effective_location)
+            if not is_ref and not resolved_arn.startswith("arn:aws:sns:"):
+                errors.append(
+                    f"Could not resolve ARN for SNS topic '{raw_topic}'. Provide the full 'topic_arn' or create '{raw_topic}' in sns.tf first."
+                )
+            elif not is_ref:
+                config = dict(config or {})
+                config["topic_arn"] = resolved_arn
+
     if errors:
         return {"status": "INVALID", "errors": errors}
 
@@ -1606,13 +1766,13 @@ def generate_resource_files(
     state_bucket = os.getenv("TAAS_STATE_BUCKET", "").strip()
 
     # 1. Ensure common artifacts (main.tf, variables.tf, terraform.tfvars, backend.tfvars)
-    _ensure_common_artifacts(output_dir, project_id, effective_location, state_bucket, provider=provider)
+    _ensure_common_artifacts(output_dir, effective_project, effective_location, state_bucket, provider=provider)
 
     # 2. Build resource HCL block
     hcl_block, tf_name, tf_address = _build_resource_hcl(
         resource_type=normalized_type,
         resource_name=resource_name,
-        project_id=project_id,
+        project_id=effective_project,
         location=effective_location,
         config=config,
     )
@@ -1632,7 +1792,7 @@ def generate_resource_files(
         "provider": provider,
         "resource_type": normalized_type,
         "resource_name": resource_name.strip(),
-        "project_id": project_id.strip(),
+        "project_id": effective_project,
         "location": effective_location,
         "resource_config": dict(config or {}),
         "artifact_directory": str(output_dir.resolve()),
@@ -1764,6 +1924,7 @@ def sync_terraform_state(
         "aws_glue_catalog_database": "aws.glue_database",
         "aws_glue_catalog_table": "aws.glue_table",
         "aws_sns_topic": "aws.sns_topic",
+        "aws_sns_topic_subscription": "aws.sns_subscription",
     }
 
     state_addresses = set()
@@ -1869,6 +2030,15 @@ def sync_terraform_state(
             res_loc = default_loc
             res_project = clean_project
             cfg = {}
+        elif norm_type == "aws.sns_subscription":
+            res_name = tf_name
+            res_loc = default_loc
+            res_project = clean_project
+            cfg = {
+                "topic_arn": attrs.get("topic_arn") or "",
+                "protocol": attrs.get("protocol") or "email",
+                "endpoint": attrs.get("endpoint") or "",
+            }
         else:
             continue
 
@@ -1953,6 +2123,19 @@ def sync_terraform_state(
                     continue
                 _toggle_resource_block_in_file(tf_file, addr, comment_out=True)
 
+    # Mark stale request records whose expected_address is no longer present in remote state as DELETED
+    for rec in _find_records(project_id=clean_project):
+        rec_prov = rec.get("provider") or SUPPORTED_RESOURCES.get(rec.get("resource_type", ""), {}).get("provider", "gcp")
+        if rec_prov != prov:
+            continue
+        rec_addr = rec.get("expected_address")
+        if not rec_addr or rec_addr in state_addresses:
+            continue
+        if preserve_addr and rec_addr == preserve_addr and preserve_action in ("CREATE", "RECREATE"):
+            continue
+        if rec.get("status") in ("READY", "APPLIED", "DEACTIVATE_UNCONFIRMED", "DEACTIVATED"):
+            _set_status(rec, "DELETED", f"Synced with GCS state: '{rec_addr}' is no longer in remote state.")
+
     _run_terraform(["fmt", "-recursive"], target_dir)
     return {
         "status": "SUCCESS",
@@ -2036,6 +2219,59 @@ def plan_resource(request_id: str) -> dict:
             bucket_name=cfg.get("source_bucket") or bucket_name,
             object_name=cfg.get("source_object") or f"taas/{clean_project}/functions/{tf_name}-source.zip",
         )
+
+    # Validate & normalize SNS subscription topic_arn before running terraform plan
+    if record.get("resource_type") == "aws.sns_subscription" and record.get("action") in ("CREATE", "RECREATE"):
+        sns_sub_tf = working_directory / "sns_subscription.tf"
+        if sns_sub_tf.is_file():
+            aws_reg = _normalize_aws_region(record.get("location") or "ap-south-1")
+            sub_txt = sns_sub_tf.read_text(encoding="utf-8")
+            resolved_txt = _resolve_editor_starter_placeholders("sns_subscription.tf", sub_txt, clean_project, aws_reg)
+            if resolved_txt != sub_txt:
+                sns_sub_tf.write_text(resolved_txt, encoding="utf-8")
+                sub_txt = resolved_txt
+            sub_tf_name = record.get("tf_resource_name") or re.sub(
+                r"[^A-Za-z0-9_]", "_", record.get("resource_name", "").lower()
+            )
+            hdr_m = re.search(
+                rf'^\s*resource\s+"aws_sns_topic_subscription"\s+"{re.escape(sub_tf_name)}"',
+                sub_txt,
+                re.MULTILINE,
+            )
+            if hdr_m:
+                nxt_m = re.search(r'^\s*resource\s+"', sub_txt[hdr_m.end() :], re.MULTILINE)
+                block_txt = sub_txt[hdr_m.start() : hdr_m.end() + nxt_m.start()] if nxt_m else sub_txt[hdr_m.start() :]
+            else:
+                block_txt = sub_txt
+            t_arn_m = re.search(r'^\s*topic_arn\s*=\s*"([^"]+)"', block_txt, re.MULTILINE)
+            if t_arn_m:
+                cand_arn = t_arn_m.group(1).strip()
+                if not _SNS_TOPIC_ARN_RE.fullmatch(cand_arn):
+                    err_msg = (
+                        f"Invalid SNS topic_arn '{cand_arn}' in sns_subscription.tf. "
+                        f"Use a valid Topic ARN (arn:aws:sns:{aws_reg}:<12-digit-account>:<topic_name>) "
+                        "or ensure the SNS topic exists."
+                    )
+                    _set_status(record, "PLAN_FAILED", err_msg)
+                    return {"status": "BLOCKED", "message": err_msg}
+                try:
+                    import boto3
+                    from botocore.exceptions import ClientError
+
+                    _refresh_dotenv_into_env()
+                    sns_client = boto3.client("sns", region_name=aws_reg)
+                    sns_client.get_topic_attributes(TopicArn=cand_arn)
+                except ClientError as exc:
+                    err_code = exc.response.get("Error", {}).get("Code", "")
+                    if err_code in ("NotFound", "InvalidParameter", "InvalidParameterValue"):
+                        err_msg = (
+                            f"SNS topic '{cand_arn}' could not be subscribed ({err_code}): "
+                            f"create/verify the SNS topic in region '{aws_reg}' first."
+                        )
+                        _set_status(record, "PLAN_FAILED", err_msg)
+                        return {"status": "BLOCKED", "message": err_msg}
+                except Exception:
+                    pass
 
     # 1. Format & Init
     init_steps = [
@@ -2147,6 +2383,7 @@ def plan_resource(request_id: str) -> dict:
     expected_address = record.get("expected_address", "")
 
     unexpected_changes = []
+    found_expected = False
     for change in plan_data.get("resource_changes", []):
         address = change.get("address", "unknown")
         mode = change.get("mode", "managed")
@@ -2157,6 +2394,8 @@ def plan_resource(request_id: str) -> dict:
             continue
         if address != expected_address or actions != expected_actions:
             unexpected_changes.append({"address": address, "actions": actions})
+        else:
+            found_expected = True
 
     if unexpected_changes:
         _set_status(record, "BLOCKED_PLAN", "Plan contains unauthorized resource changes.")
@@ -2167,10 +2406,22 @@ def plan_resource(request_id: str) -> dict:
             "plan_summary": readable_plan["output"][:30000],
         }
 
+    if not found_expected:
+        _set_status(record, "PLAN_FAILED", f"No {expected_actions[0]} change planned for '{expected_address}'.")
+        return {
+            "status": "ERROR",
+            "step": "plan",
+            "message": (
+                f"Terraform plan produced 0 changes for '{expected_address}' (expected {expected_actions[0]}). "
+                "The resource may already exist in remote state or be missing from active .tf files."
+            ),
+            "plan_summary": readable_plan["output"][:15000],
+        }
+
     # 4. Build concise plan summary, hash plan, and save awaiting user confirmation
     raw_plan_text = readable_plan["output"] or ""
     key_attr_re = re.compile(
-        r"^(?:[+-~]\s+)?(name|bucket|database_name|table_type|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*="
+        r"^(?:[+-~]\s+)?(name|bucket|database_name|table_type|topic_arn|protocol|endpoint|dataset_id|table_id|project|location|region|aws_region|zone|machine_type|instance_type|ami|associate_public_ip_address|runtime|entry_point|database_version|tier|storage_class|topic|force_destroy|uniform_bucket_level_access|deletion_protection)\s*="
     )
     compact_lines = []
     in_res_block = False
@@ -2279,7 +2530,7 @@ def apply_resource(
         }
 
     local_plan = working_directory / "terraform.tfplan"
-    plan_target = "terraform.tfplan" if local_plan.is_file() else str(saved_plan)
+    plan_target = str(saved_plan) if saved_plan.is_file() else "terraform.tfplan"
 
     clean_project = record["project_id"].strip()
     bucket_name = os.getenv("TAAS_STATE_BUCKET", "").strip()
@@ -2370,6 +2621,7 @@ def _resolve_expected_address(
         "aws.s3_bucket",
         "aws.glue_database",
         "aws.sns_topic",
+        "aws.sns_subscription",
     ):
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", resource_name.strip().lower())
         prefix_map = {
@@ -2377,6 +2629,7 @@ def _resolve_expected_address(
             "aws.s3_bucket": "s3_",
             "aws.glue_database": "db_",
             "aws.sns_topic": "sns_",
+            "aws.sns_subscription": "snssub_",
         }
         if normalized_type in prefix_map and (not tf_name or not re.match(r"[A-Za-z_]", tf_name[0])):
             tf_name = f"{prefix_map[normalized_type]}{tf_name}"
@@ -3021,48 +3274,26 @@ async def _verify_aws_ec2_instance(record: dict) -> dict:
 
     try:
         import boto3
+        from botocore.exceptions import ClientError
     except ImportError:
-        pull_res = _run_terraform(["state", "pull"], AWS_ARTIFACTS_DIR, separate_stderr=True)
-        raw_pull = (pull_res.get("stdout") or "").strip()
-        in_state = False
-        if pull_res.get("returncode") == 0 and raw_pull.startswith("{"):
-            try:
-                sdata = json.loads(raw_pull)
-                in_state = any(
-                    r.get("type") == "aws_instance" and r.get("name") == tf_name
-                    for r in sdata.get("resources", [])
-                )
-            except Exception:
-                in_state = not is_deactivation
-        if is_deactivation and not in_state:
-            _set_status(record, "DELETED", "EC2 instance removed from remote Terraform state.")
-            return {
-                "status": "DELETED",
-                "project_id": record["project_id"],
-                "resource_name": inst_name,
-                "location": region,
-                "message": (
-                    f"AWS EC2 instance '{inst_name}' has been terminated and removed from remote state. "
-                    "Code preserved in artifacts/aws/ec2.tf."
-                ),
-            }
-        _set_status(record, "READY", f"EC2 instance applied in {region} (boto3 not installed; verified via state).")
-        return {
-            "status": "READY",
-            "project_id": record["project_id"],
-            "resource_name": inst_name,
-            "location": region,
-            "message": f"AWS EC2 instance '{inst_name}' is READY in AWS region '{region}'.",
-        }
+        return await _verify_aws_in_state_fallback(
+            record, "AWS EC2 instance", "aws_instance", "ec2.tf", region
+        )
 
     ec2 = boto3.client("ec2", region_name=region)
     print(f"\n[TaaS] Verifying {'termination' if is_deactivation else 'creation'} for EC2 '{inst_name}' in {region}...")
     for attempt in range(1, VERIFY_ATTEMPTS + 1):
         print(f"[TaaS] EC2 verification attempt {attempt}/{VERIFY_ATTEMPTS}...")
-        resp = await asyncio.to_thread(
-            ec2.describe_instances,
-            Filters=[{"Name": "tag:Name", "Values": [inst_name]}],
-        )
+        try:
+            resp = await asyncio.to_thread(
+                ec2.describe_instances,
+                Filters=[{"Name": "tag:Name", "Values": [inst_name]}],
+            )
+        except ClientError as exc:
+            print(f"[TaaS] EC2 describe_instances failed ({exc}); falling back to remote state check.")
+            return await _verify_aws_in_state_fallback(
+                record, "AWS EC2 instance", "aws_instance", "ec2.tf", region
+            )
         instances = [
             inst
             for resv in resp.get("Reservations", [])
@@ -3176,12 +3407,33 @@ async def _verify_aws_boto_poll(
     print(f"\n[TaaS] Verifying {action_label} for {display_label} '{res_name}' in {region}...")
     for attempt in range(1, VERIFY_ATTEMPTS + 1):
         print(f"[TaaS] {display_label} verification attempt {attempt}/{VERIFY_ATTEMPTS}...")
-        exists = await asyncio.to_thread(exists_fn)
+        try:
+            exists = await asyncio.to_thread(exists_fn)
+        except Exception as exc:
+            print(f"[TaaS] {display_label} boto3 check error ({exc}); falling back to Terraform remote state.")
+            hcl_type = next(
+                (v["resource_type_hcl"] for v in SUPPORTED_RESOURCES.values() if v.get("primary_tf") == tf_file_name),
+                "",
+            )
+            if hcl_type:
+                return await _verify_aws_in_state_fallback(record, display_label, hcl_type, tf_file_name, region)
+            return {
+                "status": "VERIFYING",
+                "message": f"{display_label} '{res_name}' verification encountered an AWS API error: {exc}",
+            }
         if exists:
             if is_deactivation:
                 if attempt < VERIFY_ATTEMPTS:
                     await asyncio.sleep(VERIFY_DELAY_SECONDS)
                     continue
+                hcl_type = next(
+                    (v["resource_type_hcl"] for v in SUPPORTED_RESOURCES.values() if v.get("primary_tf") == tf_file_name),
+                    "",
+                )
+                if hcl_type:
+                    fb = await _verify_aws_in_state_fallback(record, display_label, hcl_type, tf_file_name, region)
+                    if fb.get("status") == "DELETED":
+                        return fb
                 _set_status(record, "DEACTIVATE_UNCONFIRMED", f"{display_label} still exists in AWS.")
                 return {
                     "status": "VERIFYING",
@@ -3328,6 +3580,71 @@ async def _verify_aws_sns_topic(record: dict) -> dict:
     return await _verify_aws_boto_poll(record, "Amazon SNS topic", "sns.tf", region, _exists)
 
 
+async def _verify_aws_sns_subscription(record: dict) -> dict:
+    """Verify Amazon SNS Subscription existence or deletion."""
+    _refresh_dotenv_into_env()
+    region = _normalize_aws_region(record.get("location") or "ap-south-1")
+    cfg = record.get("resource_config") or {}
+    topic_arn = str(cfg.get("topic_arn") or "").strip()
+    topic_hint = str(cfg.get("topic") or cfg.get("topic_name") or "").strip()
+    endpoint = str(cfg.get("endpoint") or "").strip()
+    protocol = str(cfg.get("protocol") or "").strip().lower()
+    if not protocol and endpoint:
+        protocol = _infer_sns_protocol("", endpoint)
+
+    if not endpoint and not protocol and not topic_arn and not topic_hint:
+        return await _verify_aws_in_state_fallback(
+            record, "Amazon SNS subscription", "aws_sns_topic_subscription", "sns_subscription.tf", region
+        )
+
+    is_deactivation = record.get("action") == "DEACTIVATE"
+
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except ImportError:
+        return await _verify_aws_in_state_fallback(
+            record, "Amazon SNS subscription", "aws_sns_topic_subscription", "sns_subscription.tf", region
+        )
+
+    sns = boto3.client("sns", region_name=region)
+
+    def _exists() -> bool:
+        resolved_arn = topic_arn if topic_arn.startswith("arn:") else ""
+        if not resolved_arn and topic_hint:
+            for page in sns.get_paginator("list_topics").paginate():
+                for t in page.get("Topics", []):
+                    candidate = t.get("TopicArn", "")
+                    if candidate.rsplit(":", 1)[-1] == topic_hint:
+                        resolved_arn = candidate
+                        break
+                if resolved_arn:
+                    break
+
+        pages = (
+            sns.get_paginator("list_subscriptions_by_topic").paginate(TopicArn=resolved_arn)
+            if resolved_arn
+            else sns.get_paginator("list_subscriptions").paginate()
+        )
+        for page in pages:
+            for sub in page.get("Subscriptions", []):
+                sub_arn = sub.get("SubscriptionArn", "")
+                if sub_arn == "Deleted":
+                    continue
+                if is_deactivation and sub_arn == "PendingConfirmation":
+                    continue
+                if endpoint and sub.get("Endpoint") != endpoint:
+                    continue
+                if protocol and sub.get("Protocol", "").lower() != protocol:
+                    continue
+                return True
+        return False
+
+    return await _verify_aws_boto_poll(
+        record, "Amazon SNS subscription", "sns_subscription.tf", region, _exists
+    )
+
+
 VERIFIERS = {
     "gcp.bigquery_dataset": _verify_bigquery,
     "gcp.bigquery_table": _verify_bigquery_table,
@@ -3342,6 +3659,7 @@ VERIFIERS = {
     "aws.glue_database": _verify_aws_glue_database,
     "aws.glue_table": _verify_aws_glue_table,
     "aws.sns_topic": _verify_aws_sns_topic,
+    "aws.sns_subscription": _verify_aws_sns_subscription,
 }
 
 
@@ -3408,7 +3726,7 @@ def list_taas_resources(
         dict: List of active resources and count.
     """
     records = _find_records(project_id=project_id)
-    prov_filter = provider.strip().lower() if provider else None
+    prov_filter = (provider or ACTIVE_PROVIDER_CONTEXT.get() or "").strip().lower() or None
 
     # Group all request records by (project_id, resource_type, resource_name)
     grouped: dict[tuple, list[dict]] = {}
@@ -3418,7 +3736,7 @@ def list_taas_resources(
 
     active_resources = []
     ACTIVE_STATUSES = {"READY", "APPLIED"}
-    INACTIVE_STATUSES = {"DEACTIVATED"}
+    INACTIVE_STATUSES = {"DEACTIVATED", "DEACTIVATE_UNCONFIRMED"}
 
     for (p_id, r_type, r_name), rec_list in grouped.items():
         res_provider = SUPPORTED_RESOURCES.get(r_type or "", {}).get("provider", "gcp")
@@ -3446,6 +3764,7 @@ def list_taas_resources(
                 "location": latest_valid_record.get("location"),
                 "status": status,
                 "action": latest_valid_record.get("action"),
+                "resource_config": dict(latest_valid_record.get("resource_config") or {}),
                 "artifact_directory": latest_valid_record.get("artifact_directory"),
                 "last_updated": latest_valid_record.get("updated_at"),
             }
@@ -4040,6 +4359,25 @@ DOC_RESOURCE_METADATA = {
             },
         },
     },
+    "aws.sns_subscription": {
+        "provider": "aws",
+        "hcl_type": "aws_sns_topic_subscription",
+        "doc_file": "sns_topic_subscription.html.markdown",
+        "registry_slug": "sns_topic_subscription",
+        "primary_tf": "sns_subscription.tf",
+        "common_suggestions": {
+            "filter": {
+                "argument": "filter_policy",
+                "explanation": "JSON filter policy to deliver only matching SNS message attributes.",
+                "snippet": '  filter_policy = jsonencode({ event_type = ["order_created"] })',
+            },
+            "dead_letter": {
+                "argument": "redrive_policy",
+                "explanation": "Route undeliverable SNS messages to a dead-letter SQS queue.",
+                "snippet": '  redrive_policy = jsonencode({ deadLetterTargetArn = "arn:aws:sqs:ap-south-1:123456789012:dlq" })',
+            },
+        },
+    },
 }
 
 
@@ -4265,32 +4603,34 @@ AWS_STARTER_FILE_MAP = {
     "glue_database.tf": STARTERS_DIR / "aws" / "glue_database" / "glue_database.tf",
     "glue_table.tf": STARTERS_DIR / "aws" / "glue_table" / "glue_table.tf",
     "sns.tf": STARTERS_DIR / "aws" / "sns_topic" / "sns.tf",
+    "sns_subscription.tf": STARTERS_DIR / "aws" / "sns_subscription" / "sns_subscription.tf",
     "main.tf": AWS_COMMON_STARTER_DIR / "main.tf",
     "variables.tf": AWS_COMMON_STARTER_DIR / "variables.tf",
 }
 
 
-def read_artifact_code(file_name: str | None = None, provider: str = "gcp") -> dict:
+def read_artifact_code(file_name: str | None = None, provider: str | None = None) -> dict:
     """Read Terraform configuration files before planning.
 
     Already-created artifacts are pulled from `artifacts/<provider>/`.
     Files not yet created in `artifacts/<provider>/` are pulled from `terraform_starters/`.
 
     Args:
-        file_name: Optional file name (e.g. 'bucket.tf', 'ec2.tf', 's3.tf', 'glue_database.tf', 'sns.tf').
+        file_name: Optional file name (e.g. 'bucket.tf', 'ec2.tf', 's3.tf', 'sns.tf', 'sns_subscription.tf').
                    If omitted or 'all', returns all Terraform files for that provider.
         provider: Cloud provider workspace ('gcp' or 'aws').
 
     Returns:
         dict: File contents, metadata, and source ('artifacts/<provider>' or 'terraform_starters').
     """
-    prov = (provider or "gcp").strip().lower()
+    prov = (provider or ACTIVE_PROVIDER_CONTEXT.get() or "gcp").strip().lower()
     if file_name and Path(file_name.strip()).name in (
         "ec2.tf",
         "s3.tf",
         "glue_database.tf",
         "glue_table.tf",
         "sns.tf",
+        "sns_subscription.tf",
     ):
         prov = "aws"
     artifacts_dir = _artifacts_dir_for_provider(prov)
@@ -4498,6 +4838,26 @@ def _resolve_editor_starter_placeholders(
                 tf_name = f"sns_{tf_name}"
             updated = re.sub(r'(resource\s+"aws_sns_topic"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
             updated = updated.replace('var.resource_config["topic_name"]', f'"{t_name}"')
+    elif clean_name == "sns_subscription.tf":
+        ep_match = re.search(r'^\s*endpoint\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        pr_match = re.search(r'^\s*protocol\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        t_match = re.search(r'^\s*topic_arn\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        if ep_match and "var.resource_config" not in ep_match.group(1):
+            ep_val = ep_match.group(1).strip()
+            pr_val = (pr_match.group(1).strip().lower() if pr_match and "var.resource_config" not in pr_match.group(1) else "") or _infer_sns_protocol("", ep_val)
+            topic_tail = t_match.group(1).rsplit(":", 1)[-1] if t_match else "sub"
+            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"snssub_{topic_tail}_{ep_val.split('@')[0]}".lower())
+            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+                tf_name = f"snssub_{tf_name}"
+            updated = re.sub(r'(resource\s+"aws_sns_topic_subscription"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
+            updated = updated.replace('var.resource_config["protocol"]', f'"{pr_val}"')
+            updated = updated.replace('var.resource_config["endpoint"]', f'"{ep_val}"')
+        if t_match and "var.resource_config" not in t_match.group(1) and not _SNS_TOPIC_ARN_RE.fullmatch(t_match.group(1).strip()):
+            resolved_arn, is_hcl_ref = _resolve_sns_topic_arn(t_match.group(1).strip(), location)
+            if is_hcl_ref:
+                updated = re.sub(r'(^\s*topic_arn\s*=\s*)"[^"]+"', rf'\1{resolved_arn}', updated, count=1, flags=re.MULTILINE)
+            elif _SNS_TOPIC_ARN_RE.fullmatch(resolved_arn):
+                updated = re.sub(r'(^\s*topic_arn\s*=\s*)"[^"]+"', rf'\1"{resolved_arn}"', updated, count=1, flags=re.MULTILINE)
     return updated
 
 
@@ -4533,7 +4893,7 @@ def update_artifact_code(
     inferred_prov = (provider or "").strip().lower()
     if not inferred_prov:
         if (
-            clean_name in ("ec2.tf", "s3.tf", "glue_database.tf", "glue_table.tf", "sns.tf")
+            clean_name in ("ec2.tf", "s3.tf", "glue_database.tf", "glue_table.tf", "sns.tf", "sns_subscription.tf")
             or (resource_address and resource_address.startswith("aws_"))
             or (resource_block and 'resource "aws_' in resource_block)
         ):
@@ -4571,6 +4931,7 @@ def update_artifact_code(
                 }
 
         block_clean = resource_block.strip()
+        block_clean = _resolve_editor_starter_placeholders(clean_name, block_clean, project_id, location)
         start_marker = f"# --- START: {addr} ---"
         end_marker = f"# --- END: {addr} ---"
         if not block_clean.startswith("# --- START:"):

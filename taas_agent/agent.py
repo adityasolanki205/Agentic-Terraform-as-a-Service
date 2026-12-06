@@ -73,6 +73,7 @@ if _HAS_ADK:
         - AWS Glue Catalog Database ('aws.glue_database' or 'glue_database'): project_id, location (default 'ap-south-1'), database_name (resource_name). Managed in artifacts/aws/glue_database.tf.
         - AWS Glue Catalog Table ('aws.glue_table' or 'glue_table'): project_id, location (default 'ap-south-1'), table_name (resource_name), parent database_name in config: {"database_name": db_name, "columns": optional_json}. Managed in artifacts/aws/glue_table.tf.
         - Amazon SNS Topic ('aws.sns_topic' or 'sns'): project_id, location (default 'ap-south-1'), topic_name (resource_name). Managed in artifacts/aws/sns.tf.
+        - Amazon SNS Subscription ('aws.sns_subscription' or 'sns_subscription'): project_id, location (default 'ap-south-1'), subscription_name (resource_name), config: {"topic": topic_name_or_arn, "protocol": "email|sqs|https|lambda", "endpoint": "..."}. Managed in artifacts/aws/sns_subscription.tf.
 
         WORKFLOWS:
 

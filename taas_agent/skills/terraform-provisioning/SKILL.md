@@ -61,6 +61,9 @@ Python tools perform all operations against approved starters. Do not write raw 
 - **Amazon SNS Topic** (`aws.sns_topic`):
   Collect: Google Cloud project ID, topic name, and AWS region (default `ap-south-1`).
   Managed in `artifacts/aws/sns.tf`.
+- **Amazon SNS Subscription** (`aws.sns_subscription`):
+  Collect: Google Cloud project ID, subscription name, parent topic name or ARN (`config={"topic": ...}`), protocol (`email`, `sqs`, `https`, `lambda`), endpoint (`config={"protocol": ..., "endpoint": ...}`), and AWS region (default `ap-south-1`).
+  Managed in `artifacts/aws/sns_subscription.tf`.
 
 ## Resource Rules
 
