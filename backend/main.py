@@ -1,19 +1,18 @@
 """Unified FastAPI Backend Server.
 
-Serves all three services under a single gateway:
-1. Terraform-as-a-Service (/api/taas/*) — Cloud Infrastructure Studio, Starter + Artifact Code Editor, GCS State
-2. Agentic DataOps (/api/dataops/*) — ServiceNow Incident Analytics on BigQuery (Basic view)
-3. EnterpriseGPT (/api/enterprise/*) — HR & Employee Corporate Assistant (Basic view)
+Serves two integrated services under a single gateway:
+1. Terraform-as-a-Service (/api/taas/*) — Multi-Cloud Infrastructure Studio, Starter + Artifact Code Editor, GCS State
+2. Agentic DataOps (/api/dataops/*) — ServiceNow Incident Analytics on BigQuery
 """
 
 import os
 import re
 import sys
 from pathlib import Path
-from typing import List, Literal, Optional
+from typing import Literal, Optional
 from uuid import uuid4
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -63,10 +62,9 @@ from taas_agent.tools.tools import (
 )
 from dataops_agent.agent import chat_with_dataops_agent
 from dataops_agent.tools import get_dataops_dashboard_kpis
-from enterprise_gpt.service import handle_enterprise_chat, process_uploaded_documents
 
 app = FastAPI(
-    title="Terraform-as-a-Service & Unified Agentic AI Platform",
+    title="Terraform-as-a-Service & Agentic DataOps Platform",
     version="1.0.0",
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
@@ -89,11 +87,6 @@ app.add_middleware(
 class DataOpsChatRequest(BaseModel):
     message: str
     session_id: str = "default"
-
-
-class EnterpriseChatJsonRequest(BaseModel):
-    query: str
-    role: str = "employee"
 
 
 class TaaSChatRequest(BaseModel):
@@ -148,36 +141,14 @@ def health_check():
     return {
         "status": "ok",
         "services": [
-            "Terraform-as-a-Service (GCP Infrastructure Studio)",
+            "Terraform-as-a-Service (Multi-Cloud Infrastructure Studio)",
             "Agentic DataOps (ServiceNow Incident Analytics)",
-            "EnterpriseGPT (HR & Employee Portals)",
         ],
     }
 
 
 # ==============================================================================
-# 1. EnterpriseGPT Basic Endpoints
-# ==============================================================================
-
-
-@app.post("/api/enterprise/chat")
-async def enterprise_chat_json(req: EnterpriseChatJsonRequest):
-    try:
-        return await handle_enterprise_chat(message=req.query, portal=req.role)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-@app.post("/api/enterprise/process-documents")
-async def enterprise_upload(files: List[UploadFile] = File(...)):
-    try:
-        return await process_uploaded_documents(files)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-
-
-# ==============================================================================
-# 2. Agentic DataOps Basic Endpoints
+# 1. Agentic DataOps Endpoints
 # ==============================================================================
 
 
@@ -198,7 +169,7 @@ def dataops_chat(req: DataOpsChatRequest):
 
 
 # ==============================================================================
-# 3. Terraform-as-a-Service (TaaS) Studio Endpoints
+# 2. Terraform-as-a-Service (TaaS) Studio Endpoints
 # ==============================================================================
 
 TAAS_CHAT_SYSTEM_INSTRUCTION = """
@@ -227,7 +198,7 @@ WORKFLOW:
 1. CREATE & PLAN:
    - Collect required parameters (default `project_id` for GCS state is `solar-dialect-264808`; default GCP location is `asia-south2`; default AWS region is `ap-south-1`).
    - For BigQuery tables and AWS Glue tables, ask if the user wants to provide a JSON schema/columns list or create without columns.
-   - Call `generate_resource_files` ONCE to pull from `terraform_starters/` and write the resource block into `artifacts/<provider>/<file>.tf` (do NOT also call `update_artifact_code` for the same create request unless customizing attributes later).
+   - ALWAYS call `generate_resource_files` ONCE to pull from `terraform_starters/`, write the resource block into `artifacts/<provider>/<file>.tf`, and obtain a `request_id` (NEVER call `update_artifact_code` instead of `generate_resource_files` when creating a new resource).
    - If `plan_resource(request_id)` is also called in the same turn (e.g., 1-Click TaaS or when the user asks to create and plan), DO NOT print two separate code blocks. State that the **Terraform Plan is ready**, show the HCL / plan code block **ONLY ONCE** (without `# --- START` / `# --- END` marker comments), and tell the user to use the **Approval Gate (`apply` / `dont apply`)** below to confirm or cancel.
    - CRITICAL APPROVAL RULE: You do NOT have a tool to run `terraform apply`. Never claim a resource was created, applied, or deployed when the user types "apply" or "approve" in chat. Always direct the user to click the **Approval Gate (`apply` / `dont apply`)** buttons shown in the UI below the plan.
    - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Pre-Plan Code Editor** or click **Plan** when ready.
@@ -265,7 +236,7 @@ def _get_latest_request_info() -> dict:
     import json
 
     if not REQUESTS_DIR.exists():
-        return {}
+        return {}   
     records = []
     for item in REQUESTS_DIR.iterdir():
         rec_file = item / "request.json"
@@ -309,6 +280,7 @@ def _get_latest_request_info() -> dict:
     return {
         "latest_request_id": latest.get("request_id"),
         "latest_status": latest.get("status"),
+        "status_message": latest.get("status_message"),
         "latest_updated_at": latest.get("updated_at"),
         "active_file": primary_tf,
         "active_provider": latest_provider,
@@ -545,6 +517,44 @@ def _ensure_request_record_for_file(
     return request_id, None
 
 
+def _extract_gemini_text(response) -> str:
+    """Safely extract non-thought text from a google-genai response."""
+    if response is None:
+        return ""
+    try:
+        txt = response.text
+        if txt and txt.strip():
+            return txt.strip()
+    except Exception:
+        pass
+    parts_txt = []
+    try:
+        for cand in getattr(response, "candidates", None) or []:
+            content = getattr(cand, "content", None)
+            for part in getattr(content, "parts", None) or []:
+                if getattr(part, "thought", False):
+                    continue
+                pt = getattr(part, "text", None)
+                if pt:
+                    parts_txt.append(pt)
+    except Exception:
+        pass
+    return "\n".join(parts_txt).strip()
+
+
+def _describe_empty_response(response) -> str:
+    """Build diagnostic context when Gemini returns no text."""
+    try:
+        cands = getattr(response, "candidates", None) or []
+        if not cands:
+            return "no candidates returned"
+        finish_reason = getattr(cands[0], "finish_reason", None)
+        fcalls = getattr(response, "function_calls", None) or []
+        return f"finish_reason={finish_reason}, pending_function_calls={len(fcalls)}"
+    except Exception:
+        return "empty response"
+
+
 @app.post("/api/taas/chat")
 def taas_chat(req: TaaSChatRequest):
     try:
@@ -563,6 +573,9 @@ def taas_chat(req: TaaSChatRequest):
             system_instruction=TAAS_CHAT_SYSTEM_INSTRUCTION,
             tools=TAAS_SAFE_CHAT_TOOLS,
             temperature=0.1,
+            automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                maximum_remote_calls=12
+            ),
         )
 
         # Vertex AI Gemini models (especially gemini-3.5-flash-lite & gemini-2.5-flash)
@@ -586,14 +599,32 @@ def taas_chat(req: TaaSChatRequest):
         agent_message = f"{ctx_banner}\n{req.message}"
         before_info = _get_latest_request_info()
         before_marker = (before_info.get("latest_request_id"), before_info.get("latest_updated_at"))
+        art_dir = _artifacts_dir_for_provider(active_prov)
+        before_tf_mtimes = (
+            {p.name: p.stat().st_mtime for p in art_dir.glob("*.tf")}
+            if art_dir.exists()
+            else {}
+        )
 
         response = None
+        response_text = ""
         last_err = None
         ctx_token = ACTIVE_PROVIDER_CONTEXT.set(active_prov)
         try:
             if req.session_id in _TAAS_SESSIONS:
                 try:
-                    response = _TAAS_SESSIONS[req.session_id].send_message(agent_message)
+                    cand_resp = _TAAS_SESSIONS[req.session_id].send_message(agent_message)
+                    cand_text = _extract_gemini_text(cand_resp)
+                    cur_info = _get_latest_request_info()
+                    cur_marker = (cur_info.get("latest_request_id"), cur_info.get("latest_updated_at"))
+                    if cand_text or cur_marker != before_marker:
+                        response = cand_resp
+                        response_text = cand_text
+                    else:
+                        diag = _describe_empty_response(cand_resp)
+                        print(f"[TaaS][Chat Warn] Existing session returned empty output ({diag}); retrying fresh session.")
+                        _TAAS_SESSIONS.pop(req.session_id, None)
+                        last_err = RuntimeError(f"Model returned empty output ({diag}).")
                 except Exception as session_err:
                     last_err = session_err
                     _TAAS_SESSIONS.pop(req.session_id, None)
@@ -606,10 +637,21 @@ def taas_chat(req: TaaSChatRequest):
                         else:
                             client = genai.Client(vertexai=True, project=project, location=loc)
                         chat_session = client.chats.create(model=mdl, config=chat_config)
-                        response = chat_session.send_message(agent_message)
+                        cand_resp = chat_session.send_message(agent_message)
+                        cand_text = _extract_gemini_text(cand_resp)
+                        cur_info = _get_latest_request_info()
+                        cur_marker = (cur_info.get("latest_request_id"), cur_info.get("latest_updated_at"))
+                        if not cand_text and cur_marker == before_marker:
+                            diag = _describe_empty_response(cand_resp)
+                            print(f"[TaaS][Chat Warn] {mdl} ({loc}) returned empty output ({diag}); trying next candidate.")
+                            last_err = RuntimeError(f"{mdl} ({loc}) returned empty output ({diag}).")
+                            continue
+                        response = cand_resp
+                        response_text = cand_text
                         _TAAS_SESSIONS[req.session_id] = chat_session
                         break
                     except Exception as attempt_err:
+                        print(f"[TaaS][Chat Warn] {mdl} ({loc}) failed: {attempt_err}")
                         last_err = attempt_err
                         continue
         finally:
@@ -634,12 +676,96 @@ def taas_chat(req: TaaSChatRequest):
                 "pending_plan": None,
                 "pending_approval": None,
             }
+
+        # Guard: if Gemini modified a .tf file via update_artifact_code without creating a request,
+        # or created ARTIFACTS_READY without calling plan_resource, ensure a real Terraform plan runs.
+        claims_plan = bool(re.search(r"Approval Gate|Plan:\s*\d+\s+to\s+add|plan is ready", response_text, re.IGNORECASE))
+        wants_plan = claims_plan or "plan" in req.message.lower()
+
+        if not request_changed and not req_info.get("pending_plan") and wants_plan and art_dir.exists():
+            changed_tf = [
+                p.name
+                for p in sorted(art_dir.glob("*.tf"))
+                if p.name not in ("main.tf", "variables.tf")
+                and p.stat().st_mtime != before_tf_mtimes.get(p.name)
+            ]
+            if changed_tf:
+                ensured_id, ensure_err = _ensure_request_record_for_file(changed_tf[-1], active_prov)
+                if ensured_id:
+                    req_info = _get_latest_request_info()
+                    request_changed = True
+                elif ensure_err:
+                    print(f"[TaaS][Chat AutoPlan Warn] {ensure_err}")
+
+        if request_changed and req_info.get("latest_status") == "ARTIFACTS_READY" and wants_plan:
+            plan_res = plan_resource(req_info["latest_request_id"])
+            req_info = _get_latest_request_info()
+            if plan_res.get("status") != "AWAITING_APPROVAL":
+                response_text = (
+                    f"### Plan Status: `{plan_res.get('status', 'ERROR')}`\n\n"
+                    f"{plan_res.get('message', 'Terraform plan could not be prepared.')}"
+                )
+        elif request_changed and req_info.get("latest_status") in ("PLAN_FAILED", "BLOCKED_PLAN"):
+            response_text = (
+                f"### Plan Status: `{req_info.get('latest_status')}`\n\n"
+                f"{req_info.get('status_message') or 'Terraform plan failed. Check Pre-Plan Code and try running Plan.'}"
+            )
+        elif not req_info.get("pending_plan") and claims_plan and req.session_id in _TAAS_SESSIONS:
+            ctx_retry_tok = ACTIVE_PROVIDER_CONTEXT.set(prov)
+            try:
+                retry_resp = _TAAS_SESSIONS[req.session_id].send_message(
+                    f"[SYSTEM GUARD]: No AWAITING_APPROVAL plan exists in backend state yet (request_changed={request_changed}, "
+                    f"latest_status={req_info.get('latest_status')}). You MUST actually invoke `generate_resource_files` and `plan_resource` tools "
+                    "instead of writing plan output from memory. Call the tools now."
+                )
+                retry_text = _extract_gemini_text(retry_resp)
+                req_info = _get_latest_request_info()
+                after_marker = (req_info.get("latest_request_id"), req_info.get("latest_updated_at"))
+                request_changed = after_marker != before_marker and bool(req_info.get("latest_request_id"))
+                if request_changed and req_info.get("latest_status") == "ARTIFACTS_READY":
+                    plan_res = plan_resource(req_info["latest_request_id"])
+                    req_info = _get_latest_request_info()
+                    if plan_res.get("status") != "AWAITING_APPROVAL":
+                        retry_text = (
+                            f"### Plan Status: `{plan_res.get('status', 'ERROR')}`\n\n"
+                            f"{plan_res.get('message', 'Terraform plan could not be prepared.')}"
+                        )
+                if retry_text:
+                    response_text = retry_text
+            except Exception as retry_err:
+                print(f"[TaaS][Chat Guard Warn] Retry failed: {retry_err}")
+            finally:
+                ACTIVE_PROVIDER_CONTEXT.reset(ctx_retry_tok)
+
+            if not req_info.get("pending_plan") and re.search(r"Approval Gate|Plan:\s*\d+\s+to\s+add", response_text, re.IGNORECASE):
+                response_text = (
+                    f"⚠️ No Terraform plan reached `AWAITING_APPROVAL` (latest backend status: `{req_info.get('latest_status')}` — "
+                    f"{req_info.get('status_message') or 'no request generated'}).\n\n"
+                    "Please click **Save** and then **Run `terraform plan`** in the right-hand **Pre-Plan Code** panel."
+                )
+
+        if not response_text:
+            if req_info.get("pending_plan"):
+                pp = req_info["pending_plan"]
+                plan_preview = (pp.get("plan_output") or pp.get("plan_summary") or "").strip()
+                response_text = (
+                    f"### Terraform Plan Ready (`{(pp.get('plan_id') or '')[:8]}`)\n\n"
+                    f"```hcl\n{plan_preview}\n```\n\n"
+                    "Use the **Approval Gate** below to select **`apply`** or **`dont apply`**."
+                )
+            elif request_changed:
+                response_text = (
+                    f"Artifacts updated in `{req_info.get('active_file') or 'artifacts'}` "
+                    f"(status: `{req_info.get('latest_status')}`). Click **Plan** in the right panel to continue."
+                )
+            else:
+                response_text = "No response was generated by the model. Please try rephrasing your request."
         artifacts_data = read_artifact_code(provider=prov)
 
         return {
             "status": "SUCCESS",
             "provider": prov,
-            "response": response.text or "Operation completed.",
+            "response": response_text,
             "files": artifacts_data.get("file_details", {}),
             "raw_files": artifacts_data.get("files", {}),
             **req_info,

@@ -1,2 +1,2 @@
-"""Unified FastAPI Backend for EnterpriseGPT, Agentic DataOps, and Terraform-as-a-Service."""
+"""Unified FastAPI Backend for Agentic DataOps and Terraform-as-a-Service."""
 

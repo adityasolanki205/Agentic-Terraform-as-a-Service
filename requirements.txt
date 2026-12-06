@@ -14,7 +14,7 @@ google-genai>=1.0.0
 google-cloud-aiplatform>=1.70.0
 python-dotenv>=1.0.0
 
-# Unified FastAPI Web Gateway (TaaS Studio + DataOps + EnterpriseGPT)
+# Unified FastAPI Web Gateway (TaaS Studio + Agentic DataOps)
 fastapi>=0.115.0
 uvicorn>=0.32.0
 python-multipart>=0.0.12

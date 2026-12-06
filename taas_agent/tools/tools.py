@@ -550,6 +550,8 @@ def _build_resource_hcl(
     elif resource_type == "gcp.storage_bucket":
         bucket_name = clean_name.lower()
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", bucket_name)
+        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+            tf_name = f"b_{tf_name}"
         tf_address = f"google_storage_bucket.{tf_name}"
 
         versioning_enabled = config.get("versioning", False)
@@ -2307,33 +2309,35 @@ def plan_resource(request_id: str) -> dict:
     saved_plan = private_dir / "terraform.tfplan"
     saved_plan.unlink(missing_ok=True)
 
-    result = _run_terraform(
-        [
-            "plan",
-            "-input=false",
-            "-no-color",
-            "-parallelism=2",
-            "-lock-timeout=5m",
-            "-out=terraform.tfplan",
-        ],
-        working_directory,
-    )
+    expected_address = record.get("expected_address", "")
+    plan_args = [
+        "plan",
+        "-input=false",
+        "-no-color",
+        "-parallelism=2",
+        "-lock-timeout=5m",
+    ]
+    if expected_address:
+        plan_args.append(f"-target={expected_address}")
+    plan_args.append("-out=terraform.tfplan")
+
+    result = _run_terraform(plan_args, working_directory)
     if result["returncode"] != 0 and any(
         err_tok in (result.get("output") or "").lower()
         for err_tok in ("connection refused", "dial tcp", "reset by peer", "timeout")
     ):
         print("[TaaS][Plan] Transient network error during state refresh; retrying plan with -refresh=false...")
-        result = _run_terraform(
-            [
-                "plan",
-                "-refresh=false",
-                "-input=false",
-                "-no-color",
-                "-lock-timeout=5m",
-                "-out=terraform.tfplan",
-            ],
-            working_directory,
-        )
+        retry_args = [
+            "plan",
+            "-refresh=false",
+            "-input=false",
+            "-no-color",
+            "-lock-timeout=5m",
+        ]
+        if expected_address:
+            retry_args.append(f"-target={expected_address}")
+        retry_args.append("-out=terraform.tfplan")
+        result = _run_terraform(retry_args, working_directory)
     if result["returncode"] != 0:
         _set_status(record, "PLAN_FAILED", "Terraform plan failed.")
         return {"status": "ERROR", "step": "plan", "message": result["output"][-16000:]}
@@ -2398,10 +2402,12 @@ def plan_resource(request_id: str) -> dict:
             found_expected = True
 
     if unexpected_changes:
-        _set_status(record, "BLOCKED_PLAN", "Plan contains unauthorized resource changes.")
+        detail_msg = f"Plan contains unexpected actions {unexpected_changes}. Expected {expected_actions} on {expected_address}."
+        print(f"[TaaS][Plan BLOCKED] {detail_msg}")
+        _set_status(record, "BLOCKED_PLAN", detail_msg)
         return {
             "status": "BLOCKED",
-            "message": f"Plan contains unexpected actions {unexpected_changes}. Expected {expected_actions} on {expected_address}.",
+            "message": detail_msg,
             "unexpected_changes": unexpected_changes,
             "plan_summary": readable_plan["output"][:30000],
         }
@@ -2625,6 +2631,7 @@ def _resolve_expected_address(
     ):
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", resource_name.strip().lower())
         prefix_map = {
+            "gcp.storage_bucket": "b_",
             "aws.ec2_instance": "ec2_",
             "aws.s3_bucket": "s3_",
             "aws.glue_database": "db_",

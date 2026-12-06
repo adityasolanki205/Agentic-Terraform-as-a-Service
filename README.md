@@ -1,6 +1,6 @@
 # Agentic Terraform-as-a-Service (TaaS)
 
-**Agentic Terraform-as-a-Service (TaaS)** is an **AI-powered, multi-cloud infrastructure provisioning and enterprise AI workspace** designed for Cloud Platform Engineers, SREs, and Enterprise teams. It combines **Google Agent Development Kit (ADK)**, **Vertex AI Gemini**, **deterministic Terraform pipelines**, **versioned remote state on Google Cloud Storage (GCS)**, and an interactive **React + FastAPI Studio UI** to provision, customize, verify, deactivate, and recreate **GCP and AWS** infrastructure safely. Alongside TaaS Studio, the platform unifies **Agentic DataOps** (ServiceNow ITSM analytics on BigQuery) and **EnterpriseGPT** (HR Bench SQL + ChromaDB document RAG) inside one web workspace.
+**Agentic Terraform-as-a-Service (TaaS)** is an **AI-powered, multi-cloud infrastructure provisioning workspace** designed for Cloud Platform Engineers and SREs. It combines **Google Agent Development Kit (ADK)**, **Vertex AI Gemini**, **deterministic Terraform pipelines**, **versioned remote state on Google Cloud Storage (GCS)**, and an interactive **React + FastAPI Studio UI** to provision, customize, verify, deactivate, and recreate **GCP and AWS** infrastructure safely. Alongside TaaS Studio, the platform integrates **Agentic DataOps** (ServiceNow ITSM analytics on BigQuery) inside one web workspace.
 
 ## Key Features
 
@@ -11,25 +11,23 @@
 - Non-Destructive Lifecycle Management: Comment-Out (`#`) Deactivation & 1-Click Recreation while Preserving Configuration History
 - Isolated Provider Workspaces (`artifacts/gcp/` & `artifacts/aws/`) Backed by Versioned GCS Remote State
 - Post-Apply Live Cloud Verification via **GCP REST APIs** (`google.auth`) and **AWS SDK** (`boto3`) with Remote State Fallback
-- Unified Multi-Service Gateway Including **Agentic DataOps** and **EnterpriseGPT**
+- Unified Web Gateway Including **Terraform-as-a-Service Studio** and **Agentic DataOps**
 
 ## Architecture Overview
 
 ```mermaid
 flowchart TD
-    User(["👤 Cloud Developer / SRE / HR / Employee"]) --> UI["🖥️ React + Vite Web Studio (frontend/)"]
+    User(["👤 Cloud Developer / SRE"]) --> UI["🖥️ React + Vite Web Studio (frontend/)"]
     UI --> Gateway["⚡ Unified FastAPI Gateway (backend/main.py)"]
 
     subgraph Agents["🤖 Agentic Intelligence Layer (Vertex AI Gemini + Google ADK)"]
         direction TB
         TaaS["🏗️ TaaS Agent (taas_agent)\nMulti-Cloud Terraform Provisioning & Lifecycle"]
         DataOps["📊 Agentic DataOps (dataops_agent)\nServiceNow ITSM Supervisor (5 Sub-Agents)"]
-        EntGPT["🏢 EnterpriseGPT (enterprise_gpt)\nBigQuery Bench SQL + ChromaDB RAG"]
     end
 
     Gateway --> TaaS
     Gateway --> DataOps
-    Gateway --> EntGPT
 
     subgraph TaaS_Runtime["🧱 Deterministic Terraform Engine (taas_agent/tools/tools.py)"]
         Starters["📁 terraform_starters/\nReviewed GCP & AWS HCL Templates"] --> Artifacts["📂 artifacts/gcp & artifacts/aws\nShared .tf Files & Pre-Plan Edits"]
@@ -42,10 +40,9 @@ flowchart TD
     State --> AWS["☁️ AWS Resources\nEC2 • S3 • Glue • SNS Topic • SNS Subscription"]
 ```
 
-1. **Types of Users & Service Views**
-   - **Cloud Developer (`dev/dev`):** Full access to **Terraform-as-a-Service** Studio (GCP & AWS switcher, 1-Click TaaS catalog, Pre-Plan Code Editor, Approval Gate, Active Resources inventory) and **Agentic DataOps**.
-   - **HR Administrator (`admin/admin`):** Access to the **EnterpriseGPT** HR Portal for uploading resumes/policies and querying unallocated bench talent.
-   - **Enterprise Employee (`user/user`):** Access to the **EnterpriseGPT** Employee Portal scoped strictly to corporate policy Q&A.
+1. **Developer Workspace & Service Views**
+   - **Terraform-as-a-Service Studio (`taas`):** Multi-cloud provisioning with a **GCP / AWS** switcher, 1-Click TaaS catalog, interactive Pre-Plan Code Editor, SHA-256 Approval Gate, and live Active Resources inventory.
+   - **Agentic DataOps (`dataops`):** Natural-language ServiceNow ITSM incident analytics (MTTR, opened/closed counts, and backlog aging) backed by parameterized BigQuery queries.
 
 2. **Application UI**
    - Built with **React JS**, **Vite**, and **Vanilla CSS** (`frontend/src/StudioApp.jsx` & `frontend/src/StudioLight.css`).
@@ -56,7 +53,7 @@ flowchart TD
    - **Orchestration & LLM:** **Google ADK** (`taas_agent/agent.py`, `dataops_agent/agent.py`) + **Vertex AI Gemini** (`google-genai`, defaulting to `gemini-3.5-flash-lite` with automatic `global` -> `us-central1` fallback).
    - **Infrastructure Provisioning:** **Terraform CLI (`>= 1.5.0`)** executing against isolated `artifacts/gcp/` and `artifacts/aws/` directories with remote state stored in a versioned **Google Cloud Storage** bucket.
    - **Cloud Verification:** **Google Cloud REST APIs** (`google.auth.transport.requests.AuthorizedSession`) for GCP and **`boto3`** for AWS, with Terraform remote-state fallback.
-   - **Analytics & Enterprise RAG:** **Google BigQuery** (ServiceNow incidents + employee bench data), **GCS**, and **ChromaDB**.
+   - **Analytics Storage:** **Google BigQuery** for ServiceNow ITSM incident tables (`servicenow_itsm.incidents`).
 
 ## Motivation
 
@@ -93,7 +90,7 @@ cd Agentic-Terraform-as-a-Service
 ## Cloud infrastructure setup
 
 1. **Enable Required Google Cloud APIs:**
-   Enable the APIs used by TaaS, DataOps, and EnterpriseGPT:
+   Enable the APIs used by TaaS and Agentic DataOps:
    - Vertex AI API (`aiplatform.googleapis.com`)
    - Cloud Storage API (`storage.googleapis.com`)
    - BigQuery API (`bigquery.googleapis.com`)
@@ -119,9 +116,8 @@ cd Agentic-Terraform-as-a-Service
    - **Glue:** `glue:CreateDatabase`, `glue:DeleteDatabase`, `glue:GetDatabase`, `glue:CreateTable`, `glue:DeleteTable`, `glue:GetTable`
    - **SNS:** `sns:CreateTopic`, `sns:DeleteTopic`, `sns:GetTopicAttributes`, `sns:SetTopicAttributes`, `sns:TagResource`, `sns:ListTagsForResource`, `sns:ListTopics`, `sns:Subscribe`, `sns:Unsubscribe`, `sns:GetSubscriptionAttributes`, `sns:ListSubscriptions`, `sns:ListSubscriptionsByTopic`
 
-4. **BigQuery & Storage Prerequisites for Optional Platform Modules:**
+4. **BigQuery Prerequisite for Agentic DataOps:**
    - **Agentic DataOps:** Expects ServiceNow incident data in BigQuery table `` `<BQ_PROJECT_ID>.servicenow_itsm.incidents` ``.
-   - **EnterpriseGPT:** Expects employee bench data in `` `<PROJECT_ID>.enterprisegpt.employee_data` ``, GCS bucket `GCS_BUCKET_NAME`, and a running ChromaDB server (`CHROMA_SERVER_HOST`:`CHROMA_SERVER_PORT`).
 
 ## Application setup
 
@@ -259,7 +255,7 @@ All infrastructure is generated from reviewed templates in `terraform_starters/`
 ```text
 Agentic-Terraform-as-a-Service/
 ├── backend/
-│   └── main.py                                  # Unified FastAPI Gateway (/api/taas/*, /api/dataops/*, /api/enterprise/*)
+│   └── main.py                                  # FastAPI Gateway (/api/taas/*, /api/dataops/*)
 ├── taas_agent/                                  # Multi-Cloud Terraform-as-a-Service Agent (Google ADK)
 │   ├── agent.py                                 # TaaSAgent definition + require_confirmation=True on apply_resource
 │   ├── skills/
@@ -269,8 +265,6 @@ Agentic-Terraform-as-a-Service/
 ├── dataops_agent/                               # Agentic DataOps (ServiceNow ITSM Analytics)
 │   ├── agent.py                                 # ServiceNowMasterAgent + 5 specialist sub-agents
 │   └── tools.py                                 # Parameterized BigQuery SQL analytics tools
-├── enterprise_gpt/                              # EnterpriseGPT (HR Bench SQL + ChromaDB Document RAG)
-│   └── service.py                               # Document classifier, GCS uploader, ChromaDB RAG & BigQuery SQL
 ├── terraform_starters/                          # Approved HCL Templates (Single Source of Truth)
 │   ├── gcp/                                     # common/, bigquery_dataset/, bigquery_table/, storage_bucket/,
 │   │                                            # pubsub_topic/, pubsub_subscription/, compute_instance/,
@@ -310,11 +304,7 @@ The FastAPI backend (`backend/main.py`) exposes the following RESTful endpoints:
 - **`GET /api/dataops/kpis`**: Returns high-level ServiceNow incident KPIs from BigQuery.
 - **`POST /api/dataops/chat`**: Conversational analytics endpoint backed by `ServiceNowMasterAgent` and parameterized BigQuery queries.
 
-### 3. EnterpriseGPT (`/api/enterprise/*`)
-- **`POST /api/enterprise/chat`**: Role-scoped (`hr` vs `employee`) hybrid BigQuery bench SQL and ChromaDB RAG chat endpoint.
-- **`POST /api/enterprise/process-documents`**: Ingests `.pdf`, `.docx`, and `.txt` files, classifies them as `resume` or `policy`, uploads to GCS, and indexes embeddings in ChromaDB.
-
-### 4. System & Health
+### 3. System & Health
 - **`GET /api/health`**: Health check returning backend readiness and enabled platform services.
 - **`GET /api/docs`**: Interactive FastAPI Swagger UI documentation.
 
@@ -329,4 +319,4 @@ Agentic Terraform-as-a-Service follows enterprise DevSecOps and AI governance be
 
 ## Credits
 1. **Author:** [Aditya Solanki](https://github.com/adityasolanki205)
-2. Related Platform Repositories: [Agentic_DataOps](https://github.com/adityasolanki205/Agentic_DataOps) & [EnterpriseGPT](https://github.com/adityasolanki205/EnterpriseGPT)
+2. Related Platform Repository: [Agentic_DataOps](https://github.com/adityasolanki205/Agentic_DataOps)
