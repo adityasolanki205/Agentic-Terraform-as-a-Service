@@ -15,6 +15,8 @@
 
 ## Architecture Overview
 
+![Agentic Terraform-as-a-Service & DataOps Architecture](docs/agent-architecture-map.jpg)
+
 ```mermaid
 flowchart TD
     User(["👤 Cloud Developer / SRE"]) --> UI["🖥️ React + Vite Web Studio (frontend/)"]
@@ -40,20 +42,37 @@ flowchart TD
     State --> AWS["☁️ AWS Resources\nEC2 • S3 • Glue • SNS Topic • SNS Subscription"]
 ```
 
-1. **Developer Workspace & Service Views**
-   - **Terraform-as-a-Service Studio (`taas`):** Multi-cloud provisioning with a **GCP / AWS** switcher, 1-Click TaaS catalog, interactive Pre-Plan Code Editor, SHA-256 Approval Gate, and live Active Resources inventory.
-   - **Agentic DataOps (`dataops`):** Natural-language ServiceNow ITSM incident analytics (MTTR, opened/closed counts, and backlog aging) backed by parameterized BigQuery queries.
+### Multi-Agent Architecture Breakdown
 
-2. **Application UI**
-   - Built with **React JS**, **Vite**, and **Vanilla CSS** (`frontend/src/StudioApp.jsx` & `frontend/src/StudioLight.css`).
-   - Features a Gemini-style centered starting stage, resizable split-pane layout (Chat + Approval Gate on the left; **Pre-Plan Code Editor** & **Active Resources** inventory on the right), and a top **GCP / AWS** cloud workspace switcher.
+1. **Entry & Routing Layer (`backend/main.py`, `adk web`, `run.py`)**
+   - **FastAPI Gateway (`backend/main.py`):** Exposes `/api/taas/*` for infrastructure provisioning and `/api/dataops/*` for ServiceNow ITSM analytics, managing stateful multi-turn Gemini sessions (`global` → `us-central1` fallback), workspace context scoping (`GCP` vs `AWS`), and serving the React Studio UI.
+   - **Standalone Entrypoints:** Supports Google ADK Developer UI (`adk web`) and the interactive terminal runner (`run.py`).
 
-3. **Cloud Infrastructure & Orchestration**
-   - **Backend:** Built with **FastAPI** and served via **Uvicorn** (`backend/main.py`) on port `8000` (proxies API calls and serves the built React static bundle when `frontend/dist` exists).
-   - **Orchestration & LLM:** **Google ADK** (`taas_agent/agent.py`, `dataops_agent/agent.py`) + **Vertex AI Gemini** (`google-genai`, defaulting to `gemini-3.5-flash-lite` with automatic `global` -> `us-central1` fallback).
+2. **Root Agent 1 — `TaaSAgent` (`taas_agent/agent.py`)**
+   - **Model & Skill:** Built on Google ADK (`gemini-3.5-flash-lite` default) and loaded with **`SkillToolset: terraform-provisioning`** (`taas_agent/skills/terraform-provisioning/SKILL.md`), which enforces deterministic, template-driven workflows.
+   - **11 Terraform Lifecycle Tools (`taas_agent/tools/tools.py`):**
+     - **Generation & Code Customization:** `generate_resource_files`, `read_artifact_code`, `update_artifact_code`, and live HashiCorp doc search via `lookup_terraform_docs`.
+     - **Planning & Safety Guardrails:** `plan_resource` (targeted `-target` planning, AST JSON inspection, and SHA-256 digest generation), `plan_deactivate_resource` (non-destructive `#` commenting), and `plan_recreate_resource`.
+     - **Approval Gate (`require_confirmation=True`):** `apply_resource` is wrapped in an ADK `FunctionTool(..., require_confirmation=True)` confirmation gate (and excluded from `TAAS_SAFE_CHAT_TOOLS` in chat mode) so infrastructure mutations only run after explicit human `apply` / `dont apply` confirmation.
+     - **Verification & Inventory:** `verify_resource` (live GCP REST APIs & AWS `boto3` polling with remote-state fallback), `get_request_status`, and `list_taas_resources`.
+   - **Target Infrastructure:** Isolated `artifacts/gcp/` (**8 GCP resources**) and `artifacts/aws/` (**6 AWS resources**) backed by versioned **GCS Remote State**.
+
+3. **Root Agent 2 — `ServiceNowMasterAgent` (`dataops_agent/agent.py`)**
+   - **Multi-Agent Supervisor Pattern:** Coordinates ServiceNow incident analytics over BigQuery (`servicenow_itsm.incidents`) by delegating across **5 specialist ADK sub-agents**, each wired to parameterized `QueryJobConfig` tools in `dataops_agent/tools.py` (preventing raw LLM SQL injection):
+     - **`IncidentSummaryAgent`:** `count_all_incidents`, `count_open_incidents_by_group`
+     - **`OpenedIncidentAgent`:** `count_opened_incidents`, `get_opened_incident_details`
+     - **`ClosedIncidentAgent`:** `count_closed_incidents`, `count_closed_incidents_by_group`, `get_closed_incident_details`
+     - **`MTTRAgent`:** `calculate_mttr`, `calculate_mttr_by_group`
+     - **`AgingAgent`:** `calculate_open_incident_aging`, `calculate_open_incident_aging_by_group`
+
+4. **Developer Workspace & Application UI (`frontend/`)**
+   - **Service Views:** Switch between **Terraform-as-a-Service Studio (`taas`)** (GCP/AWS toggle, 1-Click TaaS catalog, Pre-Plan Code Editor, SHA-256 Approval Gate, Active Resources) and **Agentic DataOps (`dataops`)**.
+   - **Frontend Stack:** Built with **React JS**, **Vite**, and **Vanilla CSS** (`frontend/src/StudioApp.jsx` & `frontend/src/StudioLight.css`).
+
+5. **Cloud Infrastructure & Orchestration**
+   - **Backend:** **FastAPI** + **Uvicorn** (`backend/main.py`) on port `8000` serving APIs and the built React static bundle (`frontend/dist`).
    - **Infrastructure Provisioning:** **Terraform CLI (`>= 1.5.0`)** executing against isolated `artifacts/gcp/` and `artifacts/aws/` directories with remote state stored in a versioned **Google Cloud Storage** bucket.
-   - **Cloud Verification:** **Google Cloud REST APIs** (`google.auth.transport.requests.AuthorizedSession`) for GCP and **`boto3`** for AWS, with Terraform remote-state fallback.
-   - **Analytics Storage:** **Google BigQuery** for ServiceNow ITSM incident tables (`servicenow_itsm.incidents`).
+   - **Cloud Verification & Analytics:** **GCP REST APIs** (`google.auth.transport.requests.AuthorizedSession`), **AWS `boto3`**, and **Google BigQuery** (`servicenow_itsm.incidents`).
 
 ## Motivation
 
@@ -265,6 +284,8 @@ Agentic-Terraform-as-a-Service/
 ├── dataops_agent/                               # Agentic DataOps (ServiceNow ITSM Analytics)
 │   ├── agent.py                                 # ServiceNowMasterAgent + 5 specialist sub-agents
 │   └── tools.py                                 # Parameterized BigQuery SQL analytics tools
+├── docs/
+│   └── agent-architecture-map.jpg               # Multi-agent architecture diagram embedded in README.md
 ├── terraform_starters/                          # Approved HCL Templates (Single Source of Truth)
 │   ├── gcp/                                     # common/, bigquery_dataset/, bigquery_table/, storage_bucket/,
 │   │                                            # pubsub_topic/, pubsub_subscription/, compute_instance/,
