@@ -23,22 +23,38 @@
    - **FastAPI Gateway (`backend/main.py`):** Exposes `/api/taas/*` for infrastructure provisioning and `/api/dataops/*` for ServiceNow ITSM analytics, managing stateful multi-turn Gemini sessions (`global` → `us-central1` fallback), workspace context scoping (`GCP` vs `AWS`), and serving the React Studio UI.
    - **Standalone Entrypoints:** Supports Google ADK Developer UI (`adk web`) and the interactive terminal runner (`run.py`).
 
-2. **Root Agent 1 — `TaaSAgent` (`taas_agent/agent.py`)**
-   - **Model & Skill:** Built on Google ADK (`gemini-3.5-flash-lite` default) and loaded with **`SkillToolset: terraform-provisioning`** (`taas_agent/skills/terraform-provisioning/SKILL.md`), which enforces deterministic, template-driven workflows.
-   - **11 Terraform Lifecycle Tools (`taas_agent/tools/tools.py`):**
-     - **Generation & Code Customization:** `generate_resource_files`, `read_artifact_code`, `update_artifact_code`, and live HashiCorp doc search via `lookup_terraform_docs`.
-     - **Planning & Safety Guardrails:** `plan_resource` (targeted `-target` planning, AST JSON inspection, and SHA-256 digest generation), `plan_deactivate_resource` (non-destructive `#` commenting), and `plan_recreate_resource`.
-     - **Approval Gate (`require_confirmation=True`):** `apply_resource` is wrapped in an ADK `FunctionTool(..., require_confirmation=True)` confirmation gate (and excluded from `TAAS_SAFE_CHAT_TOOLS` in chat mode) so infrastructure mutations only run after explicit human `apply` / `dont apply` confirmation.
-     - **Verification & Inventory:** `verify_resource` (live GCP REST APIs & AWS `boto3` polling with remote-state fallback), `get_request_status`, and `list_taas_resources`.
-   - **Target Infrastructure:** Isolated `artifacts/gcp/` (**8 GCP resources**) and `artifacts/aws/` (**6 AWS resources**) backed by versioned **GCS Remote State**.
+2. **`TaaSAgent` (`taas_agent/agent.py`)**
+   - **Model & Skill:** Built on Google ADK (`gemini-3.5-flash-lite` default) and loaded with **`SkillToolset: terraform-provisioning`** (`taas_agent/skills/terraform-provisioning/SKILL.md`), which enforces deterministic, template-driven workflows across isolated `artifacts/gcp/` (**8 GCP resources**) and `artifacts/aws/` (**6 AWS resources**) workspaces backed by versioned **GCS Remote State**.
+   - **Tools Reference (`taas_agent/tools/tools.py`):**
 
-3. **Root Agent 2 — `ServiceNowMasterAgent` (`dataops_agent/agent.py`)**
-   - **Multi-Agent Supervisor Pattern:** Coordinates ServiceNow incident analytics over BigQuery (`servicenow_itsm.incidents`) by delegating across **5 specialist ADK sub-agents**, each wired to parameterized `QueryJobConfig` tools in `dataops_agent/tools.py` (preventing raw LLM SQL injection):
-     - **`IncidentSummaryAgent`:** `count_all_incidents`, `count_open_incidents_by_group`
-     - **`OpenedIncidentAgent`:** `count_opened_incidents`, `get_opened_incident_details`
-     - **`ClosedIncidentAgent`:** `count_closed_incidents`, `count_closed_incidents_by_group`, `get_closed_incident_details`
-     - **`MTTRAgent`:** `calculate_mttr`, `calculate_mttr_by_group`
-     - **`AgingAgent`:** `calculate_open_incident_aging`, `calculate_open_incident_aging_by_group`
+     | Tool / Skill | Execution Context | Purpose & Key Parameters |
+     | :--- | :--- | :--- |
+     | `SkillToolset (terraform-provisioning)` | ADK Agent | Loads the declarative workflow skill (`SKILL.md`) governing GCP/AWS provisioning, customization, deactivation, and verification. |
+     | `generate_resource_files` | Chat + ADK | Renders an approved template from `terraform_starters/<provider>/` into `artifacts/<provider>/<file>.tf`, ensures `main.tf`/`variables.tf`, validates inputs, and creates a tracked `request_id` (`resource_type`, `project_id`, `location`, `resource_name`, `config`). |
+     | `read_artifact_code` | Chat + ADK | Reads generated `.tf` / `.tfvars` / `function.py` files from `artifacts/<provider>/` (falling back to starter templates when not yet created) for pre-plan inspection (`file_name`, `provider`). |
+     | `update_artifact_code` | Chat + ADK | Applies custom HCL edits or `code_content`/`resource_block` updates in `artifacts/<provider>/`, resolves starter placeholders, deduplicates blocks, and runs `terraform fmt` (`file_name`, `code_content`, `resource_address`, `resource_block`, `provider`). |
+     | `lookup_terraform_docs` | Chat + ADK | Fetches official HashiCorp Google/AWS Provider Markdown docs live from GitHub with zero disk caching and suggests HCL snippets for attributes such as tags/labels, retention, lifecycle rules, filters, or encryption (`resource_type`, `query`). |
+     | `plan_resource` | Chat + ADK | Runs `terraform init -reconfigure`, `validate`, and targeted `terraform plan -target=<expected_address>`, inspects `terraform show -json` AST to block unauthorized changes, and saves a binary plan + `plan_sha256` in status `AWAITING_APPROVAL` (`request_id`). |
+     | `apply_resource` 🔒 | **ADK Confirmation (`require_confirmation=True`) / UI Approval Gate** | Verifies `confirmation == "apply"` and checks the saved plan's SHA-256 digest before executing `terraform apply` against GCS remote state (`request_id`, `plan_sha256`, `confirmation`). Excluded from autonomous chat tools. |
+     | `plan_deactivate_resource` | Chat + ADK | Non-destructively comments out (`# `) the targeted resource block inside `artifacts/<provider>/<file>.tf` and generates a targeted destroy plan (`project_id`, `resource_name`, `resource_type`, `dataset_id`). |
+     | `plan_recreate_resource` | Chat + ADK | Uncomments a previously deactivated HCL block in `artifacts/<provider>/<file>.tf` and generates a targeted creation plan (`project_id`, `resource_name`, `resource_type`, `dataset_id`). |
+     | `verify_resource` | Post-Apply / ADK | Polls live **GCP REST APIs** (`AuthorizedSession`) or **AWS `boto3`** (`ec2`, `s3`, `glue`, `sns`) with retry backoff—falling back safely to remote state on read-permission errors—to confirm `READY` or `DELETED` (`request_id`). |
+     | `get_request_status` | Chat + ADK | Retrieves the current lifecycle state (`ARTIFACTS_READY`, `AWAITING_APPROVAL`, `READY`, `DELETED`, `BLOCKED_PLAN`, etc.) and `plan_summary` for a request (`request_id`). |
+     | `list_taas_resources` | Chat + ADK | Lists active (`READY`/`APPLIED`) and optionally deactivated resources scoped by `provider` (`gcp`, `aws`, or `all`) and `project_id` (`project_id`, `include_deactivated`, `provider`). |
+
+3. **`ServiceNowMasterAgent` (`dataops_agent/agent.py`)**
+   - **Multi-Agent Supervisor Pattern:** Coordinates ServiceNow incident analytics over BigQuery (`servicenow_itsm.incidents`) by delegating across **5 specialist ADK sub-agents**. All 11 tools in `dataops_agent/tools.py` build parameterized `bigquery.QueryJobConfig` queries (`time_scope` = `'ALL'` or `'MONTH'` with `month`/`year`, optional `assignment_group`), eliminating SQL injection.
+   - **Sub-Agents & Tools Reference (`dataops_agent/tools.py`):**
+
+     | Sub-Agent | Assigned Tools | Purpose & Metrics Computed |
+     | :--- | :--- | :--- |
+     | **`IncidentSummaryAgent`** | `count_all_incidents`<br>`count_open_incidents_by_group` | Returns total ServiceNow ticket volume across the table and breaks down currently active open backlog (`New`, `In Progress`, `On Hold`) by assignment group. |
+     | **`OpenedIncidentAgent`** | `count_opened_incidents`<br>`get_opened_incident_details` | Counts tickets created within a date range (`MONTH` or `ALL`) and optional `assignment_group`, and retrieves ticket row details (`limit=50`) when explicitly requested. |
+     | **`ClosedIncidentAgent`** | `count_closed_incidents`<br>`count_closed_incidents_by_group`<br>`get_closed_incident_details` | Counts resolved tickets (`status = 'Closed'`), groups closed throughput across assignment groups, and retrieves row-level closed ticket details on demand. |
+     | **`MTTRAgent`** | `calculate_mttr`<br>`calculate_mttr_by_group` | Computes **Mean Time To Resolve (MTTR)** in hours and days (`TIMESTAMP_DIFF(closed_date, opened_date, MINUTE)`) overall or grouped by team. |
+     | **`AgingAgent`** | `calculate_open_incident_aging`<br>`calculate_open_incident_aging_by_group` | Measures active backlog age in days for currently open tickets overall or grouped by assignment group to surface SLA risks. |
+
+   - *(Note: `get_dataops_dashboard_kpis()` in `dataops_agent/tools.py` aggregates `count_all_incidents`, `count_open_incidents_by_group`, `calculate_mttr`, and `calculate_open_incident_aging` for the UI KPI header via `GET /api/dataops/kpis`.)*
 
 4. **Developer Workspace & Application UI (`frontend/`)**
    - **Service Views:** Switch between **Terraform-as-a-Service Studio (`taas`)** (GCP/AWS toggle, 1-Click TaaS catalog, Pre-Plan Code Editor, SHA-256 Approval Gate, Active Resources) and **Agentic DataOps (`dataops`)**.
