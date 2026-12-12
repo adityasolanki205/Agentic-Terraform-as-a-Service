@@ -2021,18 +2021,27 @@ textarea.hcl-code-textarea {
 }
 
 /* ============================================================================
-   RIGHT PANEL HEADER STATE PILL (With Pre-Plan Code, Live Docs, Active Resources)
+   RIGHT PANEL HEADER STATE PILL (Fixed Top-Right Retract Control)
    ============================================================================ */
 .workbench-header-bar {
-  flex-wrap: wrap;
-  gap: 0.4rem;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+}
+
+.workbench-subtabs {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .panel-window-controls {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: flex-end;
+  gap: 0.45rem;
   padding: 0.35rem 0;
+  min-width: 0;
+  flex: 1;
 }
 
 .workbench-state-pill {
@@ -2047,6 +2056,19 @@ textarea.hcl-code-textarea {
   border-radius: 999px;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
   white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workbench-state-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.win-ctrl-btn {
+  flex-shrink: 0;
 }
 
 .workbench-state-pill code {

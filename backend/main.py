@@ -201,7 +201,7 @@ WORKFLOW:
    - ALWAYS call `generate_resource_files` ONCE to pull from `terraform_starters/`, write the resource block into `artifacts/<provider>/<file>.tf`, and obtain a `request_id` (NEVER call `update_artifact_code` instead of `generate_resource_files` when creating a new resource).
    - If `plan_resource(request_id)` is also called in the same turn (e.g., 1-Click TaaS or when the user asks to create and plan), DO NOT print two separate code blocks. State that the **Terraform Plan is ready**, show the HCL / plan code block **ONLY ONCE** (without `# --- START` / `# --- END` marker comments), and tell the user to use the **Approval Gate (`apply` / `dont apply`)** below to confirm or cancel.
    - CRITICAL APPROVAL RULE: You do NOT have a tool to run `terraform apply`. Never claim a resource was created, applied, or deployed when the user types "apply" or "approve" in chat. Always direct the user to click the **Approval Gate (`apply` / `dont apply`)** buttons shown in the UI below the plan.
-   - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Pre-Plan Code Editor** or click **Plan** when ready.
+   - If only `generate_resource_files` is called without `plan_resource`, show the generated HCL code block once (without `# --- START` / `# --- END` comments) and tell the user they can edit it in the **Code** panel or click **Plan** when ready.
    - When asked how to configure an attribute (e.g. "how to add tags/labels or lifecycle rules"), call `lookup_terraform_docs` (fetches live docs with zero cache) and suggest the HCL snippet.
    - When asked to modify code via chat, call `update_artifact_code`.
    - When `plan_resource(request_id)` is called later by itself, state that the plan is ready, show the concise plan summary block once, and instruct the user to use the **Approval Gate (`apply` / `dont apply`)** below.
@@ -708,7 +708,7 @@ def taas_chat(req: TaaSChatRequest):
         elif request_changed and req_info.get("latest_status") in ("PLAN_FAILED", "BLOCKED_PLAN"):
             response_text = (
                 f"### Plan Status: `{req_info.get('latest_status')}`\n\n"
-                f"{req_info.get('status_message') or 'Terraform plan failed. Check Pre-Plan Code and try running Plan.'}"
+                f"{req_info.get('status_message') or 'Terraform plan failed. Check the Code tab and try running Plan.'}"
             )
         elif not req_info.get("pending_plan") and claims_plan and req.session_id in _TAAS_SESSIONS:
             ctx_retry_tok = ACTIVE_PROVIDER_CONTEXT.set(prov)
@@ -741,7 +741,7 @@ def taas_chat(req: TaaSChatRequest):
                 response_text = (
                     f"⚠️ No Terraform plan reached `AWAITING_APPROVAL` (latest backend status: `{req_info.get('latest_status')}` — "
                     f"{req_info.get('status_message') or 'no request generated'}).\n\n"
-                    "Please click **Save** and then **Run `terraform plan`** in the right-hand **Pre-Plan Code** panel."
+                    "Please click **Save to Artifacts** and then **Plan** in the right-hand **Code** panel."
                 )
 
         if not response_text:

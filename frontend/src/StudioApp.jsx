@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import {
   Send, User, Loader2, LogOut, Lock,
   Terminal, Database, Cloud, Code2, Play, CheckCircle2, XCircle, RefreshCw,
-  Layers, AlertTriangle, Trash2, RotateCcw, Save, Sparkles,
+  Layers, AlertTriangle, Trash2, Save, Sparkles,
   Server, Activity, Search, FileCode, MessageSquare, Plus,
   ChevronDown, ChevronRight, PanelRightClose, PanelRightOpen, Check, ShieldCheck,
   HardDrive, Cpu, Zap
@@ -1153,20 +1153,6 @@ export default function StudioApp() {
     setEditorContent(fileObj ? fileObj.content : '')
   }
 
-  const handleLoadStarterTemplate = () => {
-    const defaultMap = selectedCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
-    const starter =
-      artifactFiles[selectedFile]?.starter_content ||
-      defaultMap[selectedFile]?.starter_content ||
-      defaultMap[selectedFile]?.content ||
-      ''
-    if (starter) {
-      setEditorContent(starter)
-      setEditorDirty(true)
-      setEditorStatusMsg(`Loaded starter template for ${selectedFile}.`)
-    }
-  }
-
   const handleSaveArtifactCode = async () => {
     setSavingFile(true)
     setEditorStatusMsg('Saving & formatting...')
@@ -1897,15 +1883,6 @@ export default function StudioApp() {
                   </div>
                 )
               })}
-
-              <button
-                type="button"
-                className="prompt-chip-btn highlight"
-                onClick={handleRunTerraformPlan}
-                disabled={runningPlanOrApply}
-              >
-                <Play size={14} /> Run <code>terraform plan</code>
-              </button>
             </div>
           </div>
         )}
@@ -1957,7 +1934,7 @@ export default function StudioApp() {
                   <div className="opt-icon taas"><Cloud size={18} /></div>
                   <div className="opt-text">
                     <strong>Terraform-as-a-Service</strong>
-                    <span>Pre-Plan Code, Active Resources & Multi-Cloud Provisioning</span>
+                    <span>Code, Active Resources &amp; Multi-Cloud Provisioning</span>
                   </div>
                   {selectedService === 'taas' && <Check size={16} className="opt-check" />}
                 </button>
@@ -2205,7 +2182,7 @@ export default function StudioApp() {
               </div>
             )}
 
-            {/* RIGHT PANE: Pre-Plan Code, Active Resources + State Badge */}
+            {/* RIGHT PANE: Code, Active Resources + State Badge */}
             <section
               className={`antigravity-side-panel ${panelCollapsed ? 'size-collapsed' : 'size-custom'} ${isDraggingPanel ? 'is-dragging' : ''}`}
               style={!panelCollapsed ? { width: `${panelWidthPct}%` } : undefined}
@@ -2218,7 +2195,7 @@ export default function StudioApp() {
                   <button
                     className={`rail-icon-btn ${taasRightTab === 'editor' ? 'active' : ''}`}
                     onClick={() => { setTaasRightTab('editor'); setPanelCollapsed(false) }}
-                    title="Pre-Plan Code"
+                    title="Code"
                   >
                     <Code2 size={17} />
                   </button>
@@ -2239,7 +2216,7 @@ export default function StudioApp() {
                         onClick={() => setTaasRightTab('editor')}
                       >
                         <Code2 size={15} />
-                        <span>Pre-Plan Code</span>
+                        <span>Code</span>
                       </button>
                       <button
                         className={`subtab-btn ${taasRightTab === 'resources' ? 'active' : ''}`}
@@ -2299,9 +2276,6 @@ export default function StudioApp() {
                         </div>
 
                         <div className="editor-actions">
-                          <button className="tool-btn secondary" onClick={handleLoadStarterTemplate}>
-                            <RotateCcw size={13} /> Starter
-                          </button>
                           <button className="tool-btn secondary" onClick={() => handleSyncTerraformState(selectedFile)} disabled={loadingResources} title="Sync local HCL files with remote GCS Terraform state">
                             <RefreshCw className={loadingResources ? 'spin' : ''} size={13} /> Sync
                           </button>
