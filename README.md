@@ -29,7 +29,7 @@
 
      | Tool / Skill | Execution Context | Purpose & Key Parameters |
      | :--- | :--- | :--- |
-     | `SkillToolset (terraform-provisioning)` | ADK Agent | Loads the declarative workflow skill (`SKILL.md`) governing GCP/AWS provisioning, customization, deactivation, and verification. |
+     | **`SkillToolset (terraform-provisioning)`** | ADK Agent | Loads the declarative workflow skill (`SKILL.md`) governing GCP/AWS provisioning, customization, deactivation, and verification. |
      | **`generate_resource_files`** | Chat + ADK | Renders an approved template from `terraform_starters/<provider>/` into `artifacts/<provider>/<file>.tf`, ensures `main.tf`/`variables.tf`, validates inputs, and creates a tracked `request_id` (`resource_type`, `project_id`, `location`, `resource_name`, `config`). |
      | **`read_artifact_code`** | Chat + ADK | Reads generated `.tf` / `.tfvars` / `function.py` files from `artifacts/<provider>/` (falling back to starter templates when not yet created) for pre-plan inspection (`file_name`, `provider`). |
      | **`update_artifact_code`** | Chat + ADK | Applies custom HCL edits or `code_content`/`resource_block` updates in `artifacts/<provider>/`, resolves starter placeholders, deduplicates blocks, and runs `terraform fmt` (`file_name`, `code_content`, `resource_address`, `resource_block`, `provider`). |
