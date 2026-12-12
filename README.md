@@ -17,31 +17,6 @@
 
 ![Agentic Terraform-as-a-Service & DataOps Architecture](docs/agent-architecture-map.jpg)
 
-```mermaid
-flowchart TD
-    User(["👤 Cloud Developer / SRE"]) --> UI["🖥️ React + Vite Web Studio (frontend/)"]
-    UI --> Gateway["⚡ Unified FastAPI Gateway (backend/main.py)"]
-
-    subgraph Agents["🤖 Agentic Intelligence Layer (Vertex AI Gemini + Google ADK)"]
-        direction TB
-        TaaS["🏗️ TaaS Agent (taas_agent)\nMulti-Cloud Terraform Provisioning & Lifecycle"]
-        DataOps["📊 Agentic DataOps (dataops_agent)\nServiceNow ITSM Supervisor (5 Sub-Agents)"]
-    end
-
-    Gateway --> TaaS
-    Gateway --> DataOps
-
-    subgraph TaaS_Runtime["🧱 Deterministic Terraform Engine (taas_agent/tools/tools.py)"]
-        Starters["📁 terraform_starters/\nReviewed GCP & AWS HCL Templates"] --> Artifacts["📂 artifacts/gcp & artifacts/aws\nShared .tf Files & Pre-Plan Edits"]
-        Artifacts --> TFPlan["🔒 AST Inspection + SHA-256 Plan Digest\nMandatory Human Approval Gate"]
-        TFPlan --> State["🪣 Versioned GCS Remote State\ngs://TAAS_STATE_BUCKET/taas/project_id/provider"]
-    end
-
-    TaaS --> Starters
-    State --> GCP["☁️ GCP Resources\nBigQuery • GCS • Pub/Sub • GCE • Cloud Run Fn • Cloud SQL"]
-    State --> AWS["☁️ AWS Resources\nEC2 • S3 • Glue • SNS Topic • SNS Subscription"]
-```
-
 ### Multi-Agent Architecture Breakdown
 
 1. **Entry & Routing Layer (`backend/main.py`, `adk web`, `run.py`)**
