@@ -43,16 +43,16 @@
      | **`list_taas_resources`** | Chat + ADK | Lists active (`READY`/`APPLIED`) and optionally deactivated resources scoped by `provider` (`gcp`, `aws`, or `all`) and `project_id` (`project_id`, `include_deactivated`, `provider`). |
 
 3. **`ServiceNowMasterAgent` (`dataops_agent/agent.py`)**
-   - **Multi-Agent Supervisor Pattern:** Coordinates ServiceNow incident analytics over BigQuery (`servicenow_itsm.incidents`) by delegating across **5 specialist ADK sub-agents**. All 11 tools in `dataops_agent/tools.py` build parameterized `bigquery.QueryJobConfig` queries (`time_scope` = `'ALL'` or `'MONTH'` with `month`/`year`, optional `assignment_group`), eliminating SQL injection.
+   - **Multi-Agent Supervisor Pattern:** Coordinates ServiceNow incident analytics over BigQuery (`servicenow_itsm.incidents`) by delegating across **5 specialist ADK sub-agents** (`dataops_agent/sub_agents/*/agent.py` + `SKILL.md` `SkillToolset`s). All tools in `dataops_agent/tools.py` build parameterized `bigquery.QueryJobConfig` queries supporting optional `time_scope` (`'ALL'` or `'MONTH'` with `month`/`year`), `assignment_group`, `priority`, and grouped breakdowns by `assignment_group`, `priority`, or `both`, while returning executable SQL on request.
    - **Sub-Agents & Tools Reference (`dataops_agent/tools.py`):**
 
      | Sub-Agent | Assigned Tools | Purpose & Metrics Computed |
      | :--- | :--- | :--- |
-     | **`IncidentSummaryAgent`** | `count_all_incidents`<br>`count_open_incidents_by_group` | Returns total ServiceNow ticket volume across the table and breaks down currently active open backlog (`New`, `In Progress`, `On Hold`) by assignment group. |
-     | **`OpenedIncidentAgent`** | `count_opened_incidents`<br>`get_opened_incident_details` | Counts tickets created within a date range (`MONTH` or `ALL`) and optional `assignment_group`, and retrieves ticket row details (`limit=50`) when explicitly requested. |
-     | **`ClosedIncidentAgent`** | `count_closed_incidents`<br>`count_closed_incidents_by_group`<br>`get_closed_incident_details` | Counts resolved tickets (`status = 'Closed'`), groups closed throughput across assignment groups, and retrieves row-level closed ticket details on demand. |
-     | **`MTTRAgent`** | `calculate_mttr`<br>`calculate_mttr_by_group` | Computes **Mean Time To Resolve (MTTR)** in hours and days (`TIMESTAMP_DIFF(closed_date, opened_date, MINUTE)`) overall or grouped by team. |
-     | **`AgingAgent`** | `calculate_open_incident_aging`<br>`calculate_open_incident_aging_by_group` | Measures active backlog age in days for currently open tickets overall or grouped by assignment group to surface SLA risks. |
+     | **`IncidentSummaryAgent`** | `count_all_incidents`, `count_all_incidents_breakdown`<br>`count_currently_open_incidents`, `count_open_incidents_by_group`<br>`get_currently_open_incident_details` | Returns total ticket volume and currently open backlog (`closed_date IS NULL`), with breakdowns by `assignment_group`, `priority`, or `both`, plus row-level details on demand. |
+     | **`OpenedIncidentAgent`** | `count_opened_incidents`, `count_opened_incidents_breakdown`<br>`get_opened_incident_details` | Counts tickets created within a date range (`MONTH` or `ALL`), breaks down by `assignment_group`, `priority`, or `both`, and retrieves ticket row details (`limit=50`) when requested. |
+     | **`ClosedIncidentAgent`** | `count_closed_incidents`, `count_closed_incidents_by_group`<br>`get_closed_incident_details` | Counts resolved tickets (`status = 'Closed'`), breaks down by `assignment_group`, `priority`, or `both`, and retrieves row-level closed ticket details on demand. |
+     | **`MTTRAgent`** | `calculate_mttr`<br>`calculate_mttr_by_group` | Computes **Mean Time To Resolve (MTTR)** in hours and days (`TIMESTAMP_DIFF(closed_date, opened_date, SECOND)`) overall or grouped by `assignment_group`, `priority`, or `both`. |
+     | **`AgingAgent`** | `calculate_open_incident_aging`<br>`calculate_open_incident_aging_by_group` | Measures active backlog age (`closed_date IS NULL`) in days overall or grouped by `assignment_group`, `priority`, or `both` to surface SLA risks. |
 
    - *(Note: `get_dataops_dashboard_kpis()` in `dataops_agent/tools.py` aggregates `count_all_incidents`, `count_open_incidents_by_group`, `calculate_mttr`, and `calculate_open_incident_aging` for the UI KPI header via `GET /api/dataops/kpis`.)*
 
@@ -205,6 +205,24 @@ AWS_SECRET_ACCESS_KEY=<your_aws_secret_access_key>
   source venv/bin/activate
   python run.py
   ```
+
+### Troubleshooting: Port `8000` Already in Use (`[Errno 98]`)
+
+If restarting `uvicorn` fails with `ERROR: [Errno 98] Address already in use`, stop any lingering backend/worker process holding port `8000` (such as an earlier `uvicorn` reloader or `adk web`) and restart:
+
+```bash
+# Check what owns port 8000
+ss -ltnp 'sport = :8000' || ps aux | grep -E "uvicorn|backend\.main|adk|multiprocessing\.spawn"
+
+# Kill existing backend/worker processes holding port 8000
+pkill -9 -f "uvicorn" || true
+pkill -9 -f "backend\.main" || true
+pkill -9 -f "multiprocessing\.spawn" || true
+pkill -9 -f "adk web" || true
+
+# Start uvicorn again (or use --port 8001 if 8000 is held by another session)
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+```
 
 ## Application Process Descriptions
 

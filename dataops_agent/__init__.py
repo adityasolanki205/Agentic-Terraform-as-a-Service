@@ -1,32 +1,45 @@
 """Agentic DataOps — ServiceNow Incident Analytics module."""
 
+from . import agent
 from .tools import (
     calculate_mttr,
     calculate_mttr_by_group,
     calculate_open_incident_aging,
     calculate_open_incident_aging_by_group,
     count_all_incidents,
+    count_all_incidents_breakdown,
     count_closed_incidents,
     count_closed_incidents_by_group,
+    count_currently_open_incidents,
     count_open_incidents_by_group,
     count_opened_incidents,
+    count_opened_incidents_breakdown,
+    create_chart_spec,
     get_closed_incident_details,
+    get_currently_open_incident_details,
     get_dataops_dashboard_kpis,
+    get_metric_trend,
     get_opened_incident_details,
 )
 
 __all__ = [
+    "agent",
     "count_all_incidents",
+    "count_all_incidents_breakdown",
+    "count_currently_open_incidents",
     "count_open_incidents_by_group",
     "count_opened_incidents",
+    "count_opened_incidents_breakdown",
     "get_opened_incident_details",
     "count_closed_incidents",
     "count_closed_incidents_by_group",
     "get_closed_incident_details",
+    "get_currently_open_incident_details",
     "calculate_mttr",
     "calculate_mttr_by_group",
     "calculate_open_incident_aging",
     "calculate_open_incident_aging_by_group",
+    "get_metric_trend",
+    "create_chart_spec",
     "get_dataops_dashboard_kpis",
 ]
-

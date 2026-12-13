@@ -477,15 +477,21 @@ textarea.hcl-code-textarea {
 .minimal-topbar {
   height: 58px;
   padding: 0 1.35rem;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: space-between;
+  gap: 0.75rem;
   flex-shrink: 0;
   z-index: 30;
 }
 
+.topbar-left-spacer {
+  min-width: 0;
+}
+
 .custom-dropdown-container {
   position: relative;
+  justify-self: center;
 }
 
 .custom-dropdown-trigger {
@@ -534,7 +540,8 @@ textarea.hcl-code-textarea {
 .custom-dropdown-menu {
   position: absolute;
   top: calc(100% + 8px);
-  left: 0;
+  left: 50%;
+  translate: -50% 0;
   width: 320px;
   background: #ffffff;
   border: 1px solid var(--border-subtle);
@@ -626,6 +633,7 @@ textarea.hcl-code-textarea {
 .topbar-right-controls {
   display: flex;
   align-items: center;
+  justify-self: end;
   gap: 0.65rem;
 }
 
@@ -1977,6 +1985,30 @@ textarea.hcl-code-textarea {
   z-index: 2;
 }
 
+.chat-workspace.dataops-chat-workspace {
+  max-width: none;
+  margin: 0;
+  padding: 0 0 1.25rem;
+}
+
+.chat-workspace.dataops-chat-workspace .messages-scroll {
+  width: 100%;
+  padding: 0.6rem 1.25rem 1rem;
+  align-items: center;
+}
+
+.chat-workspace.dataops-chat-workspace .chat-bubble-row {
+  width: 100%;
+  max-width: 820px;
+}
+
+.chat-workspace.dataops-chat-workspace .floating-composer-wrap {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 0.35rem 1.25rem 0;
+}
+
 /* ============================================================================
    DYNAMIC ENTERPRISE GEMINI "FLOCK OF BIRDS" CANVAS BACKGROUND
    ============================================================================ */
@@ -2062,7 +2094,7 @@ textarea.hcl-code-textarea {
   text-overflow: ellipsis;
 }
 
-.workbench-state-pill > span:last-child {
+.workbench-state-pill>span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2449,4 +2481,313 @@ textarea.hcl-code-textarea {
 
 .umbrella-item-btn:hover .umbrella-item-dot {
   background: #2563eb;
+}
+
+
+/* --------------------------------------------------------------------------
+   Chat Code Blocks (with Copy Button) & Markdown Tables
+   -------------------------------------------------------------------------- */
+
+.markdown-body p+p {
+  margin-top: 0.5rem;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.6rem 0;
+  font-size: 0.82rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 0.45rem 0.7rem;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.markdown-body th {
+  background: #f8fafc;
+  font-weight: 600;
+  color: #334155;
+}
+
+.markdown-body tr:last-child td {
+  border-bottom: none;
+}
+
+.chat-code-card {
+  margin: 0.6rem 0 0.25rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+
+.chat-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.38rem 0.72rem;
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.chat-code-lang {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #475569;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.chat-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.22rem 0.56rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chat-copy-btn:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.chat-copy-btn.copied {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #047857;
+}
+
+.chat-code-card pre {
+  margin: 0;
+  padding: 0.78rem 0.9rem;
+  background: #f8fafc;
+  border: none;
+  border-radius: 0;
+  overflow-x: auto;
+  font-size: 0.79rem;
+  line-height: 1.55;
+  color: #0f172a;
+}
+
+.chat-code-card pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+
+/* --------------------------------------------------------------------------
+   Agentic DataOps Interactive Charts & Confirmation Pills
+   -------------------------------------------------------------------------- */
+
+.dataops-chart-card {
+  margin-top: 0.75rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 0.85rem 1rem;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+}
+
+.dataops-chart-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.55rem;
+}
+
+.dataops-chart-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.dataops-chart-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.dataops-chart-hover-readout {
+  font-size: 0.76rem;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 0.14rem 0.55rem;
+  align-self: flex-start;
+}
+
+.dataops-chart-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #475569;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: 0.16rem 0.52rem;
+  white-space: nowrap;
+}
+
+.dataops-chart-series-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.9rem;
+  margin-bottom: 0.5rem;
+}
+
+.series-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  color: #334155;
+}
+
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.dataops-cartesian-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart-axis-text {
+  font-size: 11px;
+  fill: #64748b;
+  font-family: var(--font-sans);
+}
+
+.dataops-pie-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.dataops-pie-svg {
+  width: 220px;
+  height: 220px;
+  flex-shrink: 0;
+}
+
+.pie-center-value {
+  font-size: 16px;
+  font-weight: 700;
+  fill: #0f172a;
+}
+
+.pie-center-unit {
+  font-size: 11px;
+  fill: #64748b;
+}
+
+.dataops-pie-legend {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.pie-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: 8px;
+  font-size: 0.78rem;
+  color: #334155;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.pie-legend-row:hover,
+.pie-legend-row.active {
+  background: #f1f5f9;
+}
+
+.legend-name {
+  flex: 1;
+  font-weight: 500;
+}
+
+.legend-val {
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.dataops-chart-empty {
+  font-size: 0.82rem;
+  color: #64748b;
+  margin: 0.4rem 0;
+}
+
+.chart-confirm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+  padding-top: 0.55rem;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.chart-confirm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.32rem 0.68rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chart-confirm-pill:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.chart-confirm-pill.recommended {
+  background: #eff6ff;
+  border-color: #60a5fa;
+  color: #1d4ed8;
+}
+
+.chart-confirm-pill .rec-tag {
+  font-size: 0.65rem;
+  font-weight: 700;
+  background: #2563eb;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 0.08rem 0.38rem;
 }

@@ -8,7 +8,7 @@ import {
   Layers, AlertTriangle, Trash2, Save, Sparkles,
   Server, Activity, Search, FileCode, MessageSquare, Plus,
   ChevronDown, ChevronRight, PanelRightClose, PanelRightOpen, Check, ShieldCheck,
-  HardDrive, Cpu, Zap
+  HardDrive, Cpu, Zap, Copy, BarChart3, TrendingUp, PieChart
 } from 'lucide-react'
 import './StudioLight.css'
 
@@ -693,7 +693,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **BigQuery Dataset** to be named, and which **region** do you want to create it in (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-            `Create a BigQuery dataset in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for dataset.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a BigQuery dataset in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for dataset.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       },
       {
         id: 'bigquery_table',
@@ -703,7 +703,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **BigQuery Table** to be named, which **Dataset ID** should it be created in, and which **region** do you want to use (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-            `Create a BigQuery table in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a BigQuery table in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -720,7 +720,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **Cloud Storage Bucket** to be named, and which **region** do you want to create it in (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-            `Create a GCS storage bucket in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for bucket.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a GCS storage bucket in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for bucket.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -781,7 +781,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **Pub/Sub Topic** to be named, and which **region** do you want to create it in (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-            `Create a Pub/Sub topic in project solar-dialect-264808 with these details: ${reply}. Use generate_resource_files once for topic.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a Pub/Sub topic in project solar-dialect-264808 with these details: ${reply}. Use generate_resource_files once for topic.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       },
       {
         id: 'pubsub_subscription',
@@ -791,7 +791,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **Pub/Sub Subscription** to be named, which **Pub/Sub Topic** should it attach to, and in which **region**?',
         buildAgentPrompt: (reply) =>
-            `Create a Pub/Sub subscription in project solar-dialect-264808 with these details: ${reply}. Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a Pub/Sub subscription in project solar-dialect-264808 with these details: ${reply}. Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -805,6 +805,446 @@ function ThinkingSpheres() {
       <span className="sphere" />
       <span className="sphere" />
       <span className="sphere" />
+    </div>
+  )
+}
+
+function CodeBlockWithCopy({ language, code }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = async () => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(code)
+      } else {
+        const ta = document.createElement('textarea')
+        ta.value = code
+        ta.setAttribute('readonly', '')
+        ta.style.position = 'fixed'
+        ta.style.left = '-9999px'
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        document.body.removeChild(ta)
+      }
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <div className="chat-code-card">
+      <div className="chat-code-header">
+        <span className="chat-code-lang">{(language || 'code').toUpperCase()}</span>
+        <button
+          type="button"
+          className={`chat-copy-btn ${copied ? 'copied' : ''}`}
+          onClick={handleCopy}
+          title={copied ? 'Copied' : 'Copy to clipboard'}
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  )
+}
+
+const CHAT_MARKDOWN_COMPONENTS = {
+  pre({ children }) {
+    const child = Array.isArray(children) ? children[0] : children
+    if (child && child.props) {
+      const className = child.props.className || ''
+      const match = /language-([\w-]+)/.exec(className)
+      const lang = match ? match[1] : 'sql'
+      const rawChildren = child.props.children
+      const rawText = Array.isArray(rawChildren)
+        ? rawChildren.join('')
+        : String(rawChildren || '')
+      const raw = rawText.replace(/\n$/, '')
+      return <CodeBlockWithCopy language={lang} code={raw} />
+    }
+    return <pre>{children}</pre>
+  },
+}
+
+function ChatMarkdown({ content }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={CHAT_MARKDOWN_COMPONENTS}>
+      {content}
+    </ReactMarkdown>
+  )
+}
+
+const CHART_PALETTE = [
+  '#2563eb',
+  '#7c3aed',
+  '#059669',
+  '#d97706',
+  '#dc2626',
+  '#0891b2',
+  '#4f46e5',
+  '#db2777',
+]
+
+function formatChartValue(val) {
+  if (typeof val !== 'number' || Number.isNaN(val)) return '0'
+  return Number.isInteger(val) ? val.toLocaleString() : val.toFixed(2)
+}
+
+function detectChartSuggestion(text) {
+  if (!text) return null
+  const lower = text.toLowerCase()
+  const mentionsChart = /\b(bar|stacked bar|line|pie)\b/.test(lower) && /\bchart\b/.test(lower)
+  const asksConfirmation = /\b(confirm|prefer|like|choose|pick|plot|recommend|suggest|create|would you)\b/.test(lower)
+  if (!mentionsChart || !asksConfirmation) return null
+
+  let recommended = 'bar'
+  if (/recommend[^.\n]*stacked bar|stacked bar[^.\n]*(recommended|best)/.test(lower)) {
+    recommended = 'stacked_bar'
+  } else if (/recommend[^.\n]*line|line chart[^.\n]*(recommended|best)/.test(lower)) {
+    recommended = 'line'
+  } else if (/recommend[^.\n]*pie|pie chart[^.\n]*(recommended|best)/.test(lower)) {
+    recommended = 'pie'
+  } else if (/recommend[^.\n]*bar|bar chart[^.\n]*(recommended|best)/.test(lower)) {
+    recommended = 'bar'
+  }
+  return { recommended }
+}
+
+function DataOpsChartCard({ chart }) {
+  const [hovered, setHovered] = useState(null)
+  if (!chart || !Array.isArray(chart.data)) return null
+
+  const { chart_type: chartType = 'bar', title = 'Chart', unit = '', series = [], data = [] } = chart
+  const activeSeries = series.length ? series : [{ key: 'value', label: title, color: CHART_PALETTE[0] }]
+
+  if (!data.length) {
+    return (
+      <div className="dataops-chart-card">
+        <div className="dataops-chart-header">
+          <span className="dataops-chart-title">{title}</span>
+          <span className="dataops-chart-badge">{chartType.replace('_', ' ').toUpperCase()}</span>
+        </div>
+        <p className="dataops-chart-empty">No matching data points found for this chart.</p>
+      </div>
+    )
+  }
+
+  const width = 680
+  const height = 280
+  const padLeft = 56
+  const padRight = 20
+  const padTop = 20
+  const padBottom = data.length > 5 ? 64 : 44
+  const plotW = width - padLeft - padRight
+  const plotH = height - padTop - padBottom
+
+  const renderPieChart = () => {
+    const slices = data
+      .map((row, idx) => {
+        const val = activeSeries.reduce((sum, s) => sum + Number(row[s.key] || 0), 0)
+        return {
+          label: String(row.label ?? `Item ${idx + 1}`),
+          value: Math.max(0, val),
+          color: CHART_PALETTE[idx % CHART_PALETTE.length],
+        }
+      })
+      .filter((s) => s.value > 0)
+
+    const total = slices.reduce((sum, s) => sum + s.value, 0)
+    if (!total) {
+      return <p className="dataops-chart-empty">All values are zero for this selection.</p>
+    }
+
+    const cx = 130
+    const cy = 130
+    const r = 102
+    let startAngle = -Math.PI / 2
+
+    return (
+      <div className="dataops-pie-layout">
+        <svg viewBox="0 0 260 260" className="dataops-pie-svg" role="img" aria-label={title}>
+          {slices.length === 1 ? (
+            <circle
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill={slices[0].color}
+              stroke="#ffffff"
+              strokeWidth="2"
+              onMouseEnter={() => setHovered({ label: slices[0].label, value: slices[0].value, pct: '100.0' })}
+              onMouseLeave={() => setHovered(null)}
+            />
+          ) : (
+            slices.map((slice, idx) => {
+              const angle = (slice.value / total) * Math.PI * 2
+              const endAngle = startAngle + angle
+              const x1 = cx + r * Math.cos(startAngle)
+              const y1 = cy + r * Math.sin(startAngle)
+              const x2 = cx + r * Math.cos(endAngle)
+              const y2 = cy + r * Math.sin(endAngle)
+              const largeArc = angle > Math.PI ? 1 : 0
+              const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`
+              startAngle = endAngle
+              const pct = ((slice.value / total) * 100).toFixed(1)
+              const isHov = hovered?.label === slice.label
+              return (
+                <path
+                  key={idx}
+                  d={d}
+                  fill={slice.color}
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                  opacity={hovered && !isHov ? 0.72 : 1}
+                  style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
+                  onMouseEnter={() => setHovered({ label: slice.label, value: slice.value, pct })}
+                  onMouseLeave={() => setHovered(null)}
+                />
+              )
+            })
+          )}
+          <circle cx={cx} cy={cy} r={44} fill="#ffffff" />
+          <text x={cx} y={cy - 4} textAnchor="middle" className="pie-center-value">
+            {formatChartValue(hovered ? hovered.value : total)}
+          </text>
+          <text x={cx} y={cy + 14} textAnchor="middle" className="pie-center-unit">
+            {hovered ? `${hovered.pct}%` : unit || 'total'}
+          </text>
+        </svg>
+        <div className="dataops-pie-legend">
+          {slices.map((slice, idx) => {
+            const pct = ((slice.value / total) * 100).toFixed(1)
+            return (
+              <div
+                key={idx}
+                className={`pie-legend-row ${hovered?.label === slice.label ? 'active' : ''}`}
+                onMouseEnter={() => setHovered({ label: slice.label, value: slice.value, pct })}
+                onMouseLeave={() => setHovered(null)}
+              >
+                <span className="legend-swatch" style={{ background: slice.color }} />
+                <span className="legend-name">{slice.label}</span>
+                <span className="legend-val">
+                  {formatChartValue(slice.value)} ({pct}%)
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  const renderCartesianChart = () => {
+    const maxVal = Math.max(
+      1,
+      ...data.map((row) => {
+        if (chartType === 'stacked_bar') {
+          return activeSeries.reduce((sum, s) => sum + Number(row[s.key] || 0), 0)
+        }
+        return Math.max(...activeSeries.map((s) => Number(row[s.key] || 0)))
+      })
+    )
+    const yMax = maxVal * 1.12
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+      val: yMax * t,
+      y: padTop + plotH - plotH * t,
+    }))
+    const stepX = plotW / data.length
+
+    return (
+      <svg viewBox={`0 0 ${width} ${height}`} className="dataops-cartesian-svg" role="img" aria-label={title}>
+        {ticks.map((tk, i) => (
+          <g key={i}>
+            <line x1={padLeft} y1={tk.y} x2={width - padRight} y2={tk.y} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : '3 3'} />
+            <text x={padLeft - 8} y={tk.y + 4} textAnchor="end" className="chart-axis-text">
+              {formatChartValue(Math.round(tk.val * 100) / 100)}
+            </text>
+          </g>
+        ))}
+
+        {chartType === 'line' &&
+          activeSeries.map((s, sIdx) => {
+            const color = s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
+            const pts = data.map((row, rIdx) => {
+              const v = Number(row[s.key] || 0)
+              const x = padLeft + stepX * rIdx + stepX / 2
+              const y = padTop + plotH - (v / yMax) * plotH
+              return { x, y, v, label: String(row.label ?? '') }
+            })
+            const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(' ')
+            const areaPath =
+              pts.length > 0 && activeSeries.length === 1
+                ? `M ${pts[0].x} ${padTop + plotH} L ${pts.map((p) => `${p.x} ${p.y}`).join(' L ')} L ${pts[pts.length - 1].x} ${padTop + plotH} Z`
+                : null
+
+            return (
+              <g key={s.key}>
+                {areaPath && <path d={areaPath} fill={color} opacity="0.1" />}
+                <polyline fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={polyPoints} />
+                {pts.map((p, rIdx) => {
+                  const isHov = hovered?.label === p.label && hovered?.series === s.label
+                  return (
+                    <circle
+                      key={rIdx}
+                      cx={p.x}
+                      cy={p.y}
+                      r={isHov ? 6 : 4}
+                      fill={color}
+                      stroke="#ffffff"
+                      strokeWidth="1.5"
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={() => setHovered({ label: p.label, series: s.label, value: p.v })}
+                      onMouseLeave={() => setHovered(null)}
+                    />
+                  )
+                })}
+              </g>
+            )
+          })}
+
+        {chartType === 'stacked_bar' &&
+          data.map((row, rIdx) => {
+            const barW = Math.min(48, stepX * 0.58)
+            const x = padLeft + stepX * rIdx + (stepX - barW) / 2
+            let currentBottom = padTop + plotH
+            const rowTotal = activeSeries.reduce((sum, s) => sum + Number(row[s.key] || 0), 0)
+            return (
+              <g key={rIdx}>
+                {activeSeries.map((s, sIdx) => {
+                  const v = Math.max(0, Number(row[s.key] || 0))
+                  const segH = (v / yMax) * plotH
+                  const y = currentBottom - segH
+                  currentBottom = y
+                  const color = s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
+                  if (segH <= 0) return null
+                  return (
+                    <rect
+                      key={s.key}
+                      x={x}
+                      y={y}
+                      width={barW}
+                      height={segH}
+                      rx={sIdx === activeSeries.length - 1 ? 4 : 0}
+                      fill={color}
+                      stroke="#ffffff"
+                      strokeWidth="0.75"
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={() =>
+                        setHovered({
+                          label: String(row.label ?? ''),
+                          series: s.label,
+                          value: v,
+                          total: rowTotal,
+                        })
+                      }
+                      onMouseLeave={() => setHovered(null)}
+                    />
+                  )
+                })}
+              </g>
+            )
+          })}
+
+        {chartType === 'bar' &&
+          data.map((row, rIdx) => {
+            const groupW = Math.min(54, stepX * 0.68)
+            const singleBarW = groupW / activeSeries.length
+            const groupX = padLeft + stepX * rIdx + (stepX - groupW) / 2
+            return (
+              <g key={rIdx}>
+                {activeSeries.map((s, sIdx) => {
+                  const v = Math.max(0, Number(row[s.key] || 0))
+                  const barH = (v / yMax) * plotH
+                  const x = groupX + sIdx * singleBarW
+                  const y = padTop + plotH - barH
+                  const color =
+                    activeSeries.length === 1
+                      ? CHART_PALETTE[rIdx % CHART_PALETTE.length]
+                      : s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
+                  return (
+                    <rect
+                      key={s.key}
+                      x={x}
+                      y={y}
+                      width={Math.max(4, singleBarW - 2)}
+                      height={barH}
+                      rx="4"
+                      fill={color}
+                      style={{ cursor: 'pointer' }}
+                      onMouseEnter={() =>
+                        setHovered({
+                          label: String(row.label ?? ''),
+                          series: activeSeries.length > 1 ? s.label : '',
+                          value: v,
+                        })
+                      }
+                      onMouseLeave={() => setHovered(null)}
+                    />
+                  )
+                })}
+              </g>
+            )
+          })}
+
+        {data.map((row, rIdx) => {
+          const x = padLeft + stepX * rIdx + stepX / 2
+          const y = padTop + plotH + 16
+          const rawLabel = String(row.label ?? '')
+          const shortLabel = rawLabel.length > 14 ? `${rawLabel.slice(0, 12)}…` : rawLabel
+          const tilt = data.length > 5
+          return (
+            <text
+              key={rIdx}
+              x={x}
+              y={y}
+              textAnchor={tilt ? 'end' : 'middle'}
+              transform={tilt ? `rotate(-20 ${x} ${y})` : undefined}
+              className="chart-axis-text"
+            >
+              {shortLabel}
+            </text>
+          )
+        })}
+      </svg>
+    )
+  }
+
+  return (
+    <div className="dataops-chart-card">
+      <div className="dataops-chart-header">
+        <div className="dataops-chart-title-wrap">
+          <span className="dataops-chart-title">{title}</span>
+          {hovered && (
+            <span className="dataops-chart-hover-readout">
+              <strong>{hovered.label}</strong>
+              {hovered.series ? ` · ${hovered.series}` : ''}: {formatChartValue(hovered.value)}
+              {unit ? ` ${unit}` : ''}
+              {hovered.pct ? ` (${hovered.pct}%)` : ''}
+              {hovered.total !== undefined ? ` · Total: ${formatChartValue(hovered.total)}` : ''}
+            </span>
+          )}
+        </div>
+        <span className="dataops-chart-badge">{chartType.replace('_', ' ').toUpperCase()}</span>
+      </div>
+
+      {chartType !== 'pie' && activeSeries.length > 1 && (
+        <div className="dataops-chart-series-legend">
+          {activeSeries.map((s, idx) => (
+            <span key={s.key} className="series-legend-item">
+              <span className="legend-swatch" style={{ background: s.color || CHART_PALETTE[idx % CHART_PALETTE.length] }} />
+              <span>{s.label}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {chartType === 'pie' ? renderPieChart() : renderCartesianChart()}
     </div>
   )
 }
@@ -1367,7 +1807,11 @@ export default function StudioApp() {
         })
         updateActiveSessionMessages((prev) => [
           ...prev,
-          { role: 'assistant', content: res.data.response || 'Completed.' }
+          {
+            role: 'assistant',
+            content: res.data.response || 'Completed.',
+            chart: res.data.chart || null
+          }
         ])
       } catch (err) {
         updateActiveSessionMessages((prev) => [
@@ -1564,7 +2008,6 @@ export default function StudioApp() {
                 <User size={17} />
                 <input
                   type="text"
-                  placeholder="dev, admin, or user"
                   placeholder="dev"
                   value={usernameInput}
                   onChange={(e) => setUsernameInput(e.target.value)}
@@ -1677,7 +2120,7 @@ export default function StudioApp() {
                   {entMessages.map((m, i) => (
                     <div key={i} className={`chat-bubble-row ${m.role}`}>
                       <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Sparkles size={15} />}</div>
-                      <div className="bubble-card markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown></div>
+                      <div className="bubble-card markdown-body"><ChatMarkdown content={m.content} /></div>
                     </div>
                   ))}
                   {basicChatLoading && (
@@ -1904,6 +2347,7 @@ export default function StudioApp() {
       {/* MAIN WORKSPACE */}
       <main className="platform-main">
         <header className="minimal-topbar">
+          <div className="topbar-left-spacer" />
           <div className="custom-dropdown-container" ref={dropdownRef}>
             <button
               type="button"
@@ -2129,7 +2573,7 @@ export default function StudioApp() {
                           {msg.role === 'user' ? <User size={15} /> : <Sparkles size={15} />}
                         </div>
                         <div className="bubble-card markdown-body">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
+                          <ChatMarkdown content={msg.content} />
                         </div>
                       </div>
                     ))}
@@ -2426,7 +2870,7 @@ export default function StudioApp() {
             </section>
           </div>
         ) : (
-          <div className="chat-workspace">
+          <div className="chat-workspace dataops-chat-workspace">
             {isChatEmpty ? (
               <div className="gemini-center-stage">
                 <div className="gemini-hero-chips">
@@ -2456,12 +2900,45 @@ export default function StudioApp() {
             ) : (
               <>
                 <div className="messages-scroll">
-                  {taasMessages.map((m, i) => (
-                    <div key={i} className={`chat-bubble-row ${m.role}`}>
-                      <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
-                      <div className="bubble-card markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown></div>
-                    </div>
-                  ))}
+                  {taasMessages.map((m, i) => {
+                    const suggestion =
+                      m.role === 'assistant' && !m.chart && i === taasMessages.length - 1 && !taasLoading
+                        ? detectChartSuggestion(m.content)
+                        : null
+                    return (
+                      <div key={i} className={`chat-bubble-row ${m.role}`}>
+                        <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
+                        <div className="bubble-card markdown-body">
+                          <ChatMarkdown content={m.content} />
+                          {m.chart && <DataOpsChartCard chart={m.chart} />}
+                          {suggestion && (
+                            <div className="chart-confirm-bar">
+                              {[
+                                { id: 'bar', label: 'Bar Chart', icon: <BarChart3 size={13} /> },
+                                { id: 'stacked_bar', label: 'Stacked Bar', icon: <Layers size={13} /> },
+                                { id: 'line', label: 'Line Chart', icon: <TrendingUp size={13} /> },
+                                { id: 'pie', label: 'Pie Chart', icon: <PieChart size={13} /> },
+                              ].map((opt) => {
+                                const isRec = suggestion.recommended === opt.id
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    className={`chart-confirm-pill ${isRec ? 'recommended' : ''}`}
+                                    onClick={() => handleChatSend(`Create a ${opt.label.toLowerCase()} for this data.`)}
+                                  >
+                                    {opt.icon}
+                                    <span>{opt.label}</span>
+                                    {isRec && <span className="rec-tag">Recommended</span>}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
                   {taasLoading && (
                     <div className="chat-bubble-row assistant">
                       <div className="bubble-avatar"><Activity size={15} /></div>
