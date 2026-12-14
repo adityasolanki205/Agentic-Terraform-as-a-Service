@@ -882,14 +882,22 @@ function ChatMarkdown({ content }) {
 }
 
 const CHART_PALETTE = [
-  '#2563eb',
-  '#7c3aed',
-  '#059669',
-  '#d97706',
-  '#dc2626',
-  '#0891b2',
-  '#4f46e5',
-  '#db2777',
+  '#7da7d9',
+  '#9ec5b8',
+  '#b5a8d5',
+  '#e4be8d',
+  '#df9ca4',
+  '#8cc4cf',
+  '#9aa9df',
+  '#d6a4c2',
+  '#4e79c7',
+  '#3d9986',
+  '#7c6bc4',
+  '#cf8d43',
+  '#c96472',
+  '#3b9ab2',
+  '#5b72c9',
+  '#ae6699',
 ]
 
 function formatChartValue(val) {
@@ -897,24 +905,12 @@ function formatChartValue(val) {
   return Number.isInteger(val) ? val.toLocaleString() : val.toFixed(2)
 }
 
-function detectChartSuggestion(text) {
-  if (!text) return null
-  const lower = text.toLowerCase()
-  const mentionsChart = /\b(bar|stacked bar|line|pie)\b/.test(lower) && /\bchart\b/.test(lower)
-  const asksConfirmation = /\b(confirm|prefer|like|choose|pick|plot|recommend|suggest|create|would you)\b/.test(lower)
-  if (!mentionsChart || !asksConfirmation) return null
-
-  let recommended = 'bar'
-  if (/recommend[^.\n]*stacked bar|stacked bar[^.\n]*(recommended|best)/.test(lower)) {
-    recommended = 'stacked_bar'
-  } else if (/recommend[^.\n]*line|line chart[^.\n]*(recommended|best)/.test(lower)) {
-    recommended = 'line'
-  } else if (/recommend[^.\n]*pie|pie chart[^.\n]*(recommended|best)/.test(lower)) {
-    recommended = 'pie'
-  } else if (/recommend[^.\n]*bar|bar chart[^.\n]*(recommended|best)/.test(lower)) {
-    recommended = 'bar'
-  }
-  return { recommended }
+function canShowChartOptions(text) {
+  if (!text) return false
+  const trimmed = text.trim()
+  if (trimmed.startsWith('Error') || trimmed.startsWith('⚠️')) return false
+  if (trimmed.endsWith('?') && trimmed.length < 180) return false
+  return /\d/.test(trimmed)
 }
 
 function DataOpsChartCard({ chart }) {
@@ -940,10 +936,34 @@ function DataOpsChartCard({ chart }) {
   const height = 280
   const padLeft = 56
   const padRight = 20
-  const padTop = 20
-  const padBottom = data.length > 5 ? 64 : 44
+  const padTop = 24
+  const padBottom = 42
   const plotW = width - padLeft - padRight
   const plotH = height - padTop - padBottom
+
+  const renderFloatingTooltip = () => {
+    if (!hovered || hovered.xPct === undefined || hovered.yPct === undefined) return null
+    return (
+      <div
+        className="dataops-chart-tooltip"
+        style={{
+          left: `${Math.min(84, Math.max(16, hovered.xPct))}%`,
+          top: `${Math.max(8, hovered.yPct)}%`,
+        }}
+      >
+        <div className="tooltip-title">{hovered.label}</div>
+        <div className="tooltip-value">
+          {hovered.series ? `${hovered.series}: ` : ''}
+          <strong>{formatChartValue(hovered.value)}</strong>
+          {unit ? ` ${unit}` : ''}
+          {hovered.pct ? ` (${hovered.pct}%)` : ''}
+        </div>
+        {hovered.total !== undefined && (
+          <div className="tooltip-sub">Total: {formatChartValue(hovered.total)}{unit ? ` ${unit}` : ''}</div>
+        )}
+      </div>
+    )
+  }
 
   const renderPieChart = () => {
     const slices = data
@@ -969,54 +989,66 @@ function DataOpsChartCard({ chart }) {
 
     return (
       <div className="dataops-pie-layout">
-        <svg viewBox="0 0 260 260" className="dataops-pie-svg" role="img" aria-label={title}>
-          {slices.length === 1 ? (
-            <circle
-              cx={cx}
-              cy={cy}
-              r={r}
-              fill={slices[0].color}
-              stroke="#ffffff"
-              strokeWidth="2"
-              onMouseEnter={() => setHovered({ label: slices[0].label, value: slices[0].value, pct: '100.0' })}
-              onMouseLeave={() => setHovered(null)}
-            />
-          ) : (
-            slices.map((slice, idx) => {
-              const angle = (slice.value / total) * Math.PI * 2
-              const endAngle = startAngle + angle
-              const x1 = cx + r * Math.cos(startAngle)
-              const y1 = cy + r * Math.sin(startAngle)
-              const x2 = cx + r * Math.cos(endAngle)
-              const y2 = cy + r * Math.sin(endAngle)
-              const largeArc = angle > Math.PI ? 1 : 0
-              const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`
-              startAngle = endAngle
-              const pct = ((slice.value / total) * 100).toFixed(1)
-              const isHov = hovered?.label === slice.label
-              return (
-                <path
-                  key={idx}
-                  d={d}
-                  fill={slice.color}
-                  stroke="#ffffff"
-                  strokeWidth="2"
-                  opacity={hovered && !isHov ? 0.72 : 1}
-                  style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
-                  onMouseEnter={() => setHovered({ label: slice.label, value: slice.value, pct })}
-                  onMouseLeave={() => setHovered(null)}
-                />
-              )
-            })
-          )}
-          <circle cx={cx} cy={cy} r={44} fill="#ffffff" />
-          <text x={cx} y={cy - 4} textAnchor="middle" className="pie-center-value">
-            {formatChartValue(hovered ? hovered.value : total)}
-          </text>
-          <text x={cx} y={cy + 14} textAnchor="middle" className="pie-center-unit">
-            {hovered ? `${hovered.pct}%` : unit || 'total'}
-          </text>
-        </svg>
+        <div className="dataops-pie-wrap">
+          <svg viewBox="0 0 260 260" className="dataops-pie-svg" role="img" aria-label={title} onMouseLeave={() => setHovered(null)}>
+            {slices.length === 1 ? (
+              <circle
+                cx={cx}
+                cy={cy}
+                r={r}
+                fill={slices[0].color}
+                stroke="#ffffff"
+                strokeWidth="2"
+                onMouseEnter={() => setHovered({ label: slices[0].label, value: slices[0].value, pct: '100.0', xPct: 50, yPct: 35 })}
+              />
+            ) : (
+              slices.map((slice, idx) => {
+                const angle = (slice.value / total) * Math.PI * 2
+                const endAngle = startAngle + angle
+                const midAngle = startAngle + angle / 2
+                const x1 = cx + r * Math.cos(startAngle)
+                const y1 = cy + r * Math.sin(startAngle)
+                const x2 = cx + r * Math.cos(endAngle)
+                const y2 = cy + r * Math.sin(endAngle)
+                const largeArc = angle > Math.PI ? 1 : 0
+                const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2} Z`
+                startAngle = endAngle
+                const pct = ((slice.value / total) * 100).toFixed(1)
+                const isHov = hovered?.label === slice.label
+                const mx = cx + (r * 0.65) * Math.cos(midAngle)
+                const my = cy + (r * 0.65) * Math.sin(midAngle)
+                return (
+                  <path
+                    key={idx}
+                    d={d}
+                    fill={slice.color}
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                    opacity={hovered && !isHov ? 0.68 : 1}
+                    style={{ cursor: 'pointer', transition: 'opacity 0.15s ease' }}
+                    onMouseEnter={() =>
+                      setHovered({
+                        label: slice.label,
+                        value: slice.value,
+                        pct,
+                        xPct: (mx / 260) * 100,
+                        yPct: (my / 260) * 100,
+                      })
+                    }
+                  />
+                )
+              })
+            )}
+            <circle cx={cx} cy={cy} r={44} fill="#ffffff" pointerEvents="none" />
+            <text x={cx} y={cy - 4} textAnchor="middle" className="pie-center-value" pointerEvents="none">
+              {formatChartValue(hovered ? hovered.value : total)}
+            </text>
+            <text x={cx} y={cy + 14} textAnchor="middle" className="pie-center-unit" pointerEvents="none">
+              {hovered ? `${hovered.pct}%` : unit || 'total'}
+            </text>
+          </svg>
+          {renderFloatingTooltip()}
+        </div>
         <div className="dataops-pie-legend">
           {slices.map((slice, idx) => {
             const pct = ((slice.value / total) * 100).toFixed(1)
@@ -1058,178 +1090,200 @@ function DataOpsChartCard({ chart }) {
     const stepX = plotW / data.length
 
     return (
-      <svg viewBox={`0 0 ${width} ${height}`} className="dataops-cartesian-svg" role="img" aria-label={title}>
-        {ticks.map((tk, i) => (
-          <g key={i}>
-            <line x1={padLeft} y1={tk.y} x2={width - padRight} y2={tk.y} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : '3 3'} />
-            <text x={padLeft - 8} y={tk.y + 4} textAnchor="end" className="chart-axis-text">
-              {formatChartValue(Math.round(tk.val * 100) / 100)}
-            </text>
-          </g>
-        ))}
+      <div className="dataops-chart-plot-wrap">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="dataops-cartesian-svg"
+          role="img"
+          aria-label={title}
+          onMouseLeave={() => setHovered(null)}
+        >
+          {ticks.map((tk, i) => (
+            <g key={i}>
+              <line x1={padLeft} y1={tk.y} x2={width - padRight} y2={tk.y} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : '3 3'} />
+              <text x={padLeft - 8} y={tk.y + 4} textAnchor="end" className="chart-axis-text">
+                {formatChartValue(Math.round(tk.val * 100) / 100)}
+              </text>
+            </g>
+          ))}
 
-        {chartType === 'line' &&
-          activeSeries.map((s, sIdx) => {
-            const color = s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
-            const pts = data.map((row, rIdx) => {
-              const v = Number(row[s.key] || 0)
-              const x = padLeft + stepX * rIdx + stepX / 2
-              const y = padTop + plotH - (v / yMax) * plotH
-              return { x, y, v, label: String(row.label ?? '') }
+          {
+            chartType === 'line' &&
+            activeSeries.map((s, sIdx) => {
+              const color = CHART_PALETTE[sIdx % CHART_PALETTE.length]
+              const pts = data.map((row, rIdx) => {
+                const v = Number(row[s.key] || 0)
+                const x = padLeft + stepX * rIdx + stepX / 2
+                const y = padTop + plotH - (v / yMax) * plotH
+                return { x, y, v, label: String(row.label ?? '') }
+              })
+              const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(' ')
+              const areaPath =
+                pts.length > 0 && activeSeries.length === 1
+                  ? `M ${pts[0].x} ${padTop + plotH} L ${pts.map((p) => `${p.x} ${p.y}`).join(' L ')} L ${pts[pts.length - 1].x} ${padTop + plotH} Z`
+                  : null
+
+              return (
+                <g key={s.key}>
+                  {areaPath && <path d={areaPath} fill={color} opacity="0.14" pointerEvents="none" />}
+                  <polyline fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={polyPoints} pointerEvents="none" />
+                  {pts.map((p, rIdx) => {
+                    const isHov = hovered?.label === p.label && hovered?.series === s.label
+                    return (
+                      <g key={rIdx}>
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={12}
+                          fill="transparent"
+                          style={{ cursor: 'pointer' }}
+                          onMouseEnter={() =>
+                            setHovered({
+                              label: p.label,
+                              series: activeSeries.length > 1 ? s.label : '',
+                              value: p.v,
+                              xPct: (p.x / width) * 100,
+                              yPct: (p.y / height) * 100,
+                            })
+                          }
+                        />
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={isHov ? 6 : 4}
+                          fill={color}
+                          stroke="#ffffff"
+                          strokeWidth="1.5"
+                          pointerEvents="none"
+                        />
+                      </g>
+                    )
+                  })}
+                </g>
+              )
+            })}
+
+          {chartType === 'stacked_bar' &&
+            data.map((row, rIdx) => {
+              const barW = Math.min(48, stepX * 0.58)
+              const x = padLeft + stepX * rIdx + (stepX - barW) / 2
+              let currentBottom = padTop + plotH
+              const rowTotal = activeSeries.reduce((sum, s) => sum + Number(row[s.key] || 0), 0)
+              return (
+                <g key={rIdx}>
+                  {activeSeries.map((s, sIdx) => {
+                    const v = Math.max(0, Number(row[s.key] || 0))
+                    const segH = (v / yMax) * plotH
+                    const y = currentBottom - segH
+                    currentBottom = y
+                    const color = CHART_PALETTE[sIdx % CHART_PALETTE.length]
+                    if (segH <= 0) return null
+                    const isHov = hovered?.label === String(row.label ?? '') && hovered?.series === s.label
+                    return (
+                      <rect
+                        key={s.key}
+                        x={x}
+                        y={y}
+                        width={barW}
+                        height={segH}
+                        rx={sIdx === activeSeries.length - 1 ? 4 : 0}
+                        fill={color}
+                        opacity={hovered && !isHov ? 0.78 : 1}
+                        stroke="#ffffff"
+                        strokeWidth="0.75"
+                        style={{ cursor: 'pointer', transition: 'opacity 0.12s ease' }}
+                        onMouseEnter={() =>
+                          setHovered({
+                            label: String(row.label ?? ''),
+                            series: s.label,
+                            value: v,
+                            total: rowTotal,
+                            xPct: ((x + barW / 2) / width) * 100,
+                            yPct: (y / height) * 100,
+                          })
+                        }
+                      />
+                    )
+                  })}
+                </g>
+              )
+            })}
+
+          {
+            chartType === 'bar' &&
+            data.map((row, rIdx) => {
+              const groupW = Math.min(54, stepX * 0.68)
+              const singleBarW = groupW / activeSeries.length
+              const groupX = padLeft + stepX * rIdx + (stepX - groupW) / 2
+              return (
+                <g key={rIdx}>
+                  {activeSeries.map((s, sIdx) => {
+                    const v = Math.max(0, Number(row[s.key] || 0))
+                    const barH = (v / yMax) * plotH
+                    const x = groupX + sIdx * singleBarW
+                    const y = padTop + plotH - barH
+                    const color = activeSeries.length === 1 ? CHART_PALETTE[0] : CHART_PALETTE[sIdx % CHART_PALETTE.length]
+                    const isHov =
+                      hovered?.label === String(row.label ?? '') &&
+                      (activeSeries.length === 1 || hovered?.series === s.label)
+                    return (
+                      <rect
+                        key={s.key}
+                        x={x}
+                        y={y}
+                        width={Math.max(4, singleBarW - 2)}
+                        height={barH}
+                        rx="4"
+                        fill={color}
+                        opacity={hovered && !isHov ? 0.72 : 1}
+                        style={{ cursor: 'pointer', transition: 'opacity 0.12s ease' }}
+                        onMouseEnter={() =>
+                          setHovered({
+                            label: String(row.label ?? ''),
+                            series: activeSeries.length > 1 ? s.label : '',
+                            value: v,
+                            xPct: ((x + Math.max(4, singleBarW - 2) / 2) / width) * 100,
+                            yPct: (y / height) * 100,
+                          })
+                        }
+                      />
+                    )
+                  })}
+                </g>
+              )
             })
-            const polyPoints = pts.map((p) => `${p.x},${p.y}`).join(' ')
-            const areaPath =
-              pts.length > 0 && activeSeries.length === 1
-                ? `M ${pts[0].x} ${padTop + plotH} L ${pts.map((p) => `${p.x} ${p.y}`).join(' L ')} L ${pts[pts.length - 1].x} ${padTop + plotH} Z`
-                : null
+          }
 
-            return (
-              <g key={s.key}>
-                {areaPath && <path d={areaPath} fill={color} opacity="0.1" />}
-                <polyline fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" points={polyPoints} />
-                {pts.map((p, rIdx) => {
-                  const isHov = hovered?.label === p.label && hovered?.series === s.label
-                  return (
-                    <circle
-                      key={rIdx}
-                      cx={p.x}
-                      cy={p.y}
-                      r={isHov ? 6 : 4}
-                      fill={color}
-                      stroke="#ffffff"
-                      strokeWidth="1.5"
-                      style={{ cursor: 'pointer' }}
-                      onMouseEnter={() => setHovered({ label: p.label, series: s.label, value: p.v })}
-                      onMouseLeave={() => setHovered(null)}
-                    />
-                  )
-                })}
-              </g>
-            )
-          })}
-
-        {chartType === 'stacked_bar' &&
-          data.map((row, rIdx) => {
-            const barW = Math.min(48, stepX * 0.58)
-            const x = padLeft + stepX * rIdx + (stepX - barW) / 2
-            let currentBottom = padTop + plotH
-            const rowTotal = activeSeries.reduce((sum, s) => sum + Number(row[s.key] || 0), 0)
-            return (
-              <g key={rIdx}>
-                {activeSeries.map((s, sIdx) => {
-                  const v = Math.max(0, Number(row[s.key] || 0))
-                  const segH = (v / yMax) * plotH
-                  const y = currentBottom - segH
-                  currentBottom = y
-                  const color = s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
-                  if (segH <= 0) return null
-                  return (
-                    <rect
-                      key={s.key}
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={segH}
-                      rx={sIdx === activeSeries.length - 1 ? 4 : 0}
-                      fill={color}
-                      stroke="#ffffff"
-                      strokeWidth="0.75"
-                      style={{ cursor: 'pointer' }}
-                      onMouseEnter={() =>
-                        setHovered({
-                          label: String(row.label ?? ''),
-                          series: s.label,
-                          value: v,
-                          total: rowTotal,
-                        })
-                      }
-                      onMouseLeave={() => setHovered(null)}
-                    />
-                  )
-                })}
-              </g>
-            )
-          })}
-
-        {chartType === 'bar' &&
-          data.map((row, rIdx) => {
-            const groupW = Math.min(54, stepX * 0.68)
-            const singleBarW = groupW / activeSeries.length
-            const groupX = padLeft + stepX * rIdx + (stepX - groupW) / 2
-            return (
-              <g key={rIdx}>
-                {activeSeries.map((s, sIdx) => {
-                  const v = Math.max(0, Number(row[s.key] || 0))
-                  const barH = (v / yMax) * plotH
-                  const x = groupX + sIdx * singleBarW
-                  const y = padTop + plotH - barH
-                  const color =
-                    activeSeries.length === 1
-                      ? CHART_PALETTE[rIdx % CHART_PALETTE.length]
-                      : s.color || CHART_PALETTE[sIdx % CHART_PALETTE.length]
-                  return (
-                    <rect
-                      key={s.key}
-                      x={x}
-                      y={y}
-                      width={Math.max(4, singleBarW - 2)}
-                      height={barH}
-                      rx="4"
-                      fill={color}
-                      style={{ cursor: 'pointer' }}
-                      onMouseEnter={() =>
-                        setHovered({
-                          label: String(row.label ?? ''),
-                          series: activeSeries.length > 1 ? s.label : '',
-                          value: v,
-                        })
-                      }
-                      onMouseLeave={() => setHovered(null)}
-                    />
-                  )
-                })}
-              </g>
-            )
-          })}
-
-        {data.map((row, rIdx) => {
-          const x = padLeft + stepX * rIdx + stepX / 2
-          const y = padTop + plotH + 16
-          const rawLabel = String(row.label ?? '')
-          const shortLabel = rawLabel.length > 14 ? `${rawLabel.slice(0, 12)}…` : rawLabel
-          const tilt = data.length > 5
-          return (
-            <text
-              key={rIdx}
-              x={x}
-              y={y}
-              textAnchor={tilt ? 'end' : 'middle'}
-              transform={tilt ? `rotate(-20 ${x} ${y})` : undefined}
-              className="chart-axis-text"
-            >
-              {shortLabel}
-            </text>
-          )
-        })}
-      </svg>
+          {
+            data.map((row, rIdx) => {
+              const x = padLeft + stepX * rIdx + stepX / 2
+              const y = padTop + plotH + 18
+              const rawLabel = String(row.label ?? '')
+              const maxChars = data.length > 9 ? 10 : 14
+              const shortLabel = rawLabel.length > maxChars ? `${rawLabel.slice(0, maxChars - 2)}…` : rawLabel
+              return (
+                <text
+                  key={rIdx}
+                  x={x}
+                  y={y}
+                  textAnchor="middle"
+                  className="chart-axis-text"
+                >
+                  {shortLabel}
+                </text>
+              )
+            })
+          }
+        </svg>
+        {renderFloatingTooltip()}
+      </div >
     )
   }
 
   return (
     <div className="dataops-chart-card">
       <div className="dataops-chart-header">
-        <div className="dataops-chart-title-wrap">
-          <span className="dataops-chart-title">{title}</span>
-          {hovered && (
-            <span className="dataops-chart-hover-readout">
-              <strong>{hovered.label}</strong>
-              {hovered.series ? ` · ${hovered.series}` : ''}: {formatChartValue(hovered.value)}
-              {unit ? ` ${unit}` : ''}
-              {hovered.pct ? ` (${hovered.pct}%)` : ''}
-              {hovered.total !== undefined ? ` · Total: ${formatChartValue(hovered.total)}` : ''}
-            </span>
-          )}
-        </div>
+        <span className="dataops-chart-title">{title}</span>
         <span className="dataops-chart-badge">{chartType.replace('_', ' ').toUpperCase()}</span>
       </div>
 
@@ -1237,7 +1291,7 @@ function DataOpsChartCard({ chart }) {
         <div className="dataops-chart-series-legend">
           {activeSeries.map((s, idx) => (
             <span key={s.key} className="series-legend-item">
-              <span className="legend-swatch" style={{ background: s.color || CHART_PALETTE[idx % CHART_PALETTE.length] }} />
+              <span className="legend-swatch" style={{ background: CHART_PALETTE[idx % CHART_PALETTE.length] }} />
               <span>{s.label}</span>
             </span>
           ))}
@@ -2901,38 +2955,37 @@ export default function StudioApp() {
               <>
                 <div className="messages-scroll">
                   {taasMessages.map((m, i) => {
-                    const suggestion =
-                      m.role === 'assistant' && !m.chart && i === taasMessages.length - 1 && !taasLoading
-                        ? detectChartSuggestion(m.content)
-                        : null
+                    const showChartOptions =
+                      m.role === 'assistant' &&
+                      !m.chart &&
+                      i === taasMessages.length - 1 &&
+                      !taasLoading &&
+                      canShowChartOptions(m.content)
                     return (
                       <div key={i} className={`chat-bubble-row ${m.role}`}>
                         <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
                         <div className="bubble-card markdown-body">
                           <ChatMarkdown content={m.content} />
                           {m.chart && <DataOpsChartCard chart={m.chart} />}
-                          {suggestion && (
+                          {showChartOptions && (
                             <div className="chart-confirm-bar">
+                              <span className="chart-options-label">Visualize:</span>
                               {[
                                 { id: 'bar', label: 'Bar Chart', icon: <BarChart3 size={13} /> },
                                 { id: 'stacked_bar', label: 'Stacked Bar', icon: <Layers size={13} /> },
                                 { id: 'line', label: 'Line Chart', icon: <TrendingUp size={13} /> },
                                 { id: 'pie', label: 'Pie Chart', icon: <PieChart size={13} /> },
-                              ].map((opt) => {
-                                const isRec = suggestion.recommended === opt.id
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    className={`chart-confirm-pill ${isRec ? 'recommended' : ''}`}
-                                    onClick={() => handleChatSend(`Create a ${opt.label.toLowerCase()} for this data.`)}
-                                  >
-                                    {opt.icon}
-                                    <span>{opt.label}</span>
-                                    {isRec && <span className="rec-tag">Recommended</span>}
-                                  </button>
-                                )
-                              })}
+                              ].map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className="chart-confirm-pill"
+                                  onClick={() => handleChatSend(`Create a ${opt.label.toLowerCase()} for this data.`)}
+                                >
+                                  {opt.icon}
+                                  <span>{opt.label}</span>
+                                </button>
+                              ))}
                             </div>
                           )}
                         </div>

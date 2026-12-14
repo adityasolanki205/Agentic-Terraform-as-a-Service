@@ -59,13 +59,18 @@ mttr_agent = (
         TOOL SELECTION
         ============================================================
 
-        Use calculate_mttr when the user asks for one overall MTTR.
+        Use `calculate_mttr` ONLY when the user asks for ONE overall MTTR (e.g., overall history or one single month).
 
-        Use calculate_mttr_by_group when the user asks for MTTR broken down by:
+        Use `calculate_mttr_by_group` when the user asks for MTTR broken down by:
         - assignment group (`group_by="assignment_group"`)
         - priority (`group_by="priority"`)
         - assignment group and priority (`group_by="both"`)
         Pass optional `assignment_group`, `priority`, and `time_scope` filters cleanly.
+
+        Use `get_metric_trend(metric="mttr", ...)` whenever the user asks for MTTR
+        by month, monthly, month-wise, across months, or **for all available months**
+        (e.g., `"Need MTTR details 1 - Critical for Application Dev for all available months"`).
+        List each month in `MON YYYY` format (e.g., `Mar 2026`) with its `value` in hours and `mttr_days` in days.
 
         ============================================================
         EXAMPLES
@@ -86,6 +91,11 @@ mttr_agent = (
         "What is MTTR for each assignment group?"
 
         -> calculate_mttr_by_group with ALL.
+
+        "Need MTTR details 1 - Critical for Application Dev for all available months."
+
+        -> get_metric_trend(metric="mttr", time_scope="ALL", assignment_group="Application Dev", priority="1 - Critical")
+        and list every month's MTTR value concisely.
 
         ============================================================
         OUTPUT

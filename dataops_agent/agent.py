@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import logging
 import os
+import re
 import threading
 from dotenv import load_dotenv
 
@@ -210,6 +211,8 @@ Every BigQuery tool returns `sql_query` with the exact executed BigQuery SQL.
 Do NOT show or include the SQL query unless the user explicitly asks for it.
 ONLY when the user asks for the query (in the same message or as a follow-up),
 include the exact `sql_query` returned by the tool in a ```sql code block.
+If the user asks for any metric by month / monthly / for all available months, route so the specialist calls `get_metric_trend` and lists each month.
+When a chart is requested, the UI renders `create_chart_spec` directly—never output JSON or ```json blocks in chat text.
 Format tables and metrics cleanly using Markdown.
 """ + CONCISE_RESPONSE_RULE
 
@@ -351,6 +354,36 @@ def _extract_chart_spec_from_parts(parts) -> dict | None:
     return None
 
 
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*[\{\[].*?[\}\]]\s*```", re.DOTALL | re.IGNORECASE)
+_CHART_JSON_KEYS_RE = re.compile(r'"(?:chart_type|chart_spec|x_key|series|datasets|mark|encoding)"')
+
+
+def _strip_chart_json_from_text(text: str | None, chart_spec: dict | None) -> str:
+    """Remove accidental chart JSON code blocks or raw chart_spec JSON from assistant chat replies."""
+    if not text:
+        return ""
+    cleaned = text
+    if chart_spec is not None:
+        cleaned = _JSON_FENCE_RE.sub("", cleaned)
+    else:
+        def _drop_if_chart(match: re.Match) -> str:
+            block = match.group(0)
+            return "" if _CHART_JSON_KEYS_RE.search(block) else block
+        cleaned = _JSON_FENCE_RE.sub(_drop_if_chart, cleaned)
+
+    # Also strip trailing raw unfenced JSON object containing chart keys if emitted
+    raw_obj_match = re.search(r"(?:^|\n)\s*\{[\s\S]*\}\s*$", cleaned)
+    if raw_obj_match and _CHART_JSON_KEYS_RE.search(raw_obj_match.group(0)):
+        cleaned = cleaned[: raw_obj_match.start()]
+
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if not cleaned and chart_spec:
+        ctype = str(chart_spec.get("chart_type", "chart")).replace("_", " ")
+        title = str(chart_spec.get("title", "your data"))
+        return f"Here is the {ctype} chart for {title}."
+    return cleaned
+
+
 async def _run_adk_turn_async(message: str, session_id: str) -> tuple[str | None, dict | None]:
     """Execute a turn against ServiceNowMasterAgent via Google ADK Runner."""
     global _ADK_RUNNER
@@ -412,9 +445,10 @@ def chat_with_dataops_agent(message: str, session_id: str = "default") -> dict:
     try:
         adk_reply, adk_chart = _run_adk_turn(message, session_id)
         if adk_reply or adk_chart:
+            clean_reply = _strip_chart_json_from_text(adk_reply, adk_chart)
             return {
                 "status": "SUCCESS",
-                "response": adk_reply or "Chart created.",
+                "response": clean_reply or "Chart created.",
                 "chart": adk_chart,
             }
     except Exception as exc:
@@ -499,6 +533,6 @@ def chat_with_dataops_agent(message: str, session_id: str = "default") -> dict:
 
     return {
         "status": "SUCCESS",
-        "response": fallback_text or response.text or "Query completed.",
+        "response": _strip_chart_json_from_text(fallback_text or response.text, fallback_chart) or "Query completed.",
         "chart": fallback_chart,
     }

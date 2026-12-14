@@ -1002,14 +1002,14 @@ def calculate_open_incident_aging_by_group(
 
 
 _CHART_PALETTE = [
-    "#2563eb",
-    "#7c3aed",
-    "#059669",
-    "#d97706",
-    "#dc2626",
-    "#0891b2",
-    "#4f46e5",
-    "#db2777",
+    "#4e79c7",
+    "#3d9986",
+    "#7c6bc4",
+    "#cf8d43",
+    "#c96472",
+    "#3b9ab2",
+    "#5b72c9",
+    "#ae6699",
 ]
 
 _METRIC_ALIASES = {
@@ -1111,6 +1111,14 @@ def _resolve_metric_key(metric: str) -> str:
     )
 
 
+def _format_month_label(ym: str) -> str:
+    """Format 'YYYY-MM' into 'MON YYYY' (e.g. '2026-03' -> 'Mar 2026')."""
+    try:
+        return datetime.strptime(str(ym), "%Y-%m").strftime("%b %Y")
+    except Exception:
+        return str(ym)
+
+
 def get_metric_trend(
     metric: str,
     time_scope: str = "ALL",
@@ -1171,9 +1179,14 @@ def get_metric_trend(
         cast_fn = float if spec["is_float"] else int
         trend = [
             {
-                "month": row["month"],
+                "month": _format_month_label(row["month"]),
                 **({split_col: row[split_col]} if split_col else {}),
                 "value": cast_fn(row["metric_value"] or 0),
+                **(
+                    {"mttr_days": round(float(row["metric_value"] or 0) / 24.0, 2)}
+                    if metric_key == "mttr"
+                    else {}
+                ),
             }
             for row in rows
         ]
@@ -1205,7 +1218,7 @@ def create_chart_spec(
     dimension: str = "auto",
     title: str | None = None,
 ) -> dict:
-    """Build a structured chart payload for any DataOps metric after user confirms the chart type.
+    """Build a structured chart payload for the UI to render automatically (never output JSON in chat text).
 
     Supported chart_type values: 'bar', 'stacked_bar', 'line', 'pie'.
     Supported dimension values: 'auto', 'trend', 'assignment_group', 'priority', 'both', 'trend_by_group', 'trend_by_priority'.

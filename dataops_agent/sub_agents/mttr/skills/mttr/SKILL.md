@@ -81,6 +81,10 @@ Use `calculate_mttr_by_group` with `group_by` whenever the user asks for MTTR br
 - assignment group and priority (`group_by="both"`)
 Combine freely with optional `time_scope`, `assignment_group`, and `priority` filters.
 
+## Monthly MTTR Breakdown ("for all available months" / "by month")
+
+Whenever the user asks for MTTR **by month**, **monthly**, **across months**, or **for all available months**, use `get_metric_trend(metric="mttr", ...)` (not `calculate_mttr`) and list each month in `MON YYYY` format (e.g., `Mar 2026`) with hours and days concisely.
+
 ## Examples
 
 "What is MTTR?"

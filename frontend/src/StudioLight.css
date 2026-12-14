@@ -2608,16 +2608,10 @@ textarea.hcl-code-textarea {
 
 .dataops-chart-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   margin-bottom: 0.55rem;
-}
-
-.dataops-chart-title-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
 }
 
 .dataops-chart-title {
@@ -2626,168 +2620,187 @@ textarea.hcl-code-textarea {
   color: #0f172a;
 }
 
-.dataops-chart-hover-readout {
-  font-size: 0.76rem;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 999px;
-  padding: 0.14rem 0.55rem;
-  align-self: flex-start;
-}
 
-.dataops-chart-badge {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #475569;
-  background: #f1f5f9;
-  border: 1px solid #e2e8f0;
-  border-radius: 999px;
-  padding: 0.16rem 0.52rem;
-  white-space: nowrap;
-}
+  .dataops-chart-plot-wrap,
+  .dataops-pie-wrap {
+    position: relative;
+  }
 
-.dataops-chart-series-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem 0.9rem;
-  margin-bottom: 0.5rem;
-}
+  .dataops-chart-tooltip {
+    position: absolute;
+    transform: translate(-50%, -115%);
+    pointer-events: none;
+    z-index: 20;
+    background: rgba(15, 23, 42, 0.92);
+    color: #ffffff;
+    border-radius: 8px;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.74rem;
+    line-height: 1.35;
+    white-space: nowrap;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+  }
 
-.series-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.75rem;
-  color: #334155;
-}
+  .dataops-chart-tooltip .tooltip-title {
+    font-weight: 600;
+    color: #cbd5e1;
+    font-size: 0.7rem;
+  }
 
-.legend-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
+  .dataops-chart-tooltip .tooltip-value {
+    color: #ffffff;
+  }
 
-.dataops-cartesian-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
+  .dataops-chart-tooltip .tooltip-sub {
+    color: #94a3b8;
+    font-size: 0.69rem;
+  }
 
-.chart-axis-text {
-  font-size: 11px;
-  fill: #64748b;
-  font-family: var(--font-sans);
-}
+  .dataops-chart-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #475569;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    border-radius: 999px;
+    padding: 0.16rem 0.52rem;
+    white-space: nowrap;
+  }
 
-.dataops-pie-layout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1.25rem;
-}
+  .dataops-chart-series-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem 0.9rem;
+    margin-bottom: 0.5rem;
+  }
 
-.dataops-pie-svg {
-  width: 220px;
-  height: 220px;
-  flex-shrink: 0;
-}
+  .series-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.75rem;
+    color: #334155;
+  }
 
-.pie-center-value {
-  font-size: 16px;
-  font-weight: 700;
-  fill: #0f172a;
-}
+  .legend-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
 
-.pie-center-unit {
-  font-size: 11px;
-  fill: #64748b;
-}
+  .dataops-cartesian-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
 
-.dataops-pie-legend {
-  flex: 1;
-  min-width: 200px;
-  display: flex;
-  flex-direction: column;
-  gap: 0.32rem;
-}
+  .chart-axis-text {
+    font-size: 11px;
+    fill: #64748b;
+    font-family: var(--font-sans);
+  }
 
-.pie-legend-row {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.25rem 0.45rem;
-  border-radius: 8px;
-  font-size: 0.78rem;
-  color: #334155;
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
+  .dataops-pie-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.25rem;
+  }
 
-.pie-legend-row:hover,
-.pie-legend-row.active {
-  background: #f1f5f9;
-}
+  .dataops-pie-svg {
+    width: 220px;
+    height: 220px;
+    flex-shrink: 0;
+  }
 
-.legend-name {
-  flex: 1;
-  font-weight: 500;
-}
+  .pie-center-value {
+    font-size: 16px;
+    font-weight: 700;
+    fill: #0f172a;
+  }
 
-.legend-val {
-  font-weight: 600;
-  color: #0f172a;
-}
+  .pie-center-unit {
+    font-size: 11px;
+    fill: #64748b;
+  }
 
-.dataops-chart-empty {
-  font-size: 0.82rem;
-  color: #64748b;
-  margin: 0.4rem 0;
-}
+  .dataops-pie-legend {
+    flex: 1;
+    min-width: 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.32rem;
+  }
 
-.chart-confirm-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  margin-top: 0.65rem;
-  padding-top: 0.55rem;
-  border-top: 1px dashed #e2e8f0;
-}
+  .pie-legend-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.45rem;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    color: #334155;
+    cursor: pointer;
+    transition: background 0.12s ease;
+  }
 
-.chart-confirm-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  padding: 0.32rem 0.68rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 999px;
-  background: #ffffff;
-  color: #334155;
-  font-size: 0.76rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
+  .pie-legend-row:hover,
+  .pie-legend-row.active {
+    background: #f1f5f9;
+  }
 
-.chart-confirm-pill:hover {
-  background: #eff6ff;
-  border-color: #93c5fd;
-  color: #1d4ed8;
-}
+  .legend-name {
+    flex: 1;
+    font-weight: 500;
+  }
 
-.chart-confirm-pill.recommended {
-  background: #eff6ff;
-  border-color: #60a5fa;
-  color: #1d4ed8;
-}
+  .legend-val {
+    font-weight: 600;
+    color: #0f172a;
+  }
 
-.chart-confirm-pill .rec-tag {
-  font-size: 0.65rem;
-  font-weight: 700;
-  background: #2563eb;
-  color: #ffffff;
-  border-radius: 999px;
-  padding: 0.08rem 0.38rem;
-}
+  .dataops-chart-empty {
+    font-size: 0.82rem;
+    color: #64748b;
+    margin: 0.4rem 0;
+  }
+
+  .chart-confirm-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.65rem;
+    padding-top: 0.55rem;
+    border-top: 1px dashed #e2e8f0;
+  }
+
+  .chart-options-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #64748b;
+    margin-right: 0.1rem;
+  }
+
+  .chart-confirm-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.32rem 0.68rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #334155;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .chart-confirm-pill:hover {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+    color: #1e293b;
+  }
