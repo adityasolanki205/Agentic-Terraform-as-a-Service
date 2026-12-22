@@ -610,7 +610,7 @@ const AWS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **AWS Glue Table** to be named, which parent **Glue Database** should it live in, optional **columns JSON** (e.g. `[{"name":"id","type":"string"}]`), and which **AWS region** (default `ap-south-1`)?',
         buildAgentPrompt: (reply) =>
-            `Create an AWS Glue Catalog table (aws.glue_table) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) AWS Glue Table name (resource_name), (2) parent Glue Database name (config.database_name), (3) optional columns JSON, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass database_name (and optional columns) in config. Use generate_resource_files once for glue_table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create an AWS Glue Catalog table (aws.glue_table) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) AWS Glue Table name (resource_name), (2) parent Glue Database name (config.database_name), (3) optional columns JSON, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass database_name (and optional columns) in config. Use generate_resource_files once for glue_table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -671,7 +671,7 @@ const AWS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What **SNS Topic** (topic name or ARN) should this subscribe to, what **protocol** (`email`, `sqs`, `https`, `lambda`), what **endpoint** (e.g. email address, queue ARN, or URL), and which **AWS region** (default `ap-south-1`)?',
         buildAgentPrompt: (reply) =>
-            `Create an Amazon SNS subscription (aws.sns_subscription) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) SNS Topic name or ARN, (2) protocol, (3) endpoint, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass topic (or topic_arn), protocol, and endpoint in config. Use generate_resource_files once for sns_subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create an Amazon SNS subscription (aws.sns_subscription) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) SNS Topic name or ARN, (2) protocol, (3) endpoint, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass topic (or topic_arn), protocol, and endpoint in config. Use generate_resource_files once for sns_subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -704,7 +704,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **BigQuery Table** to be named, which **Dataset ID** should it be created in, and which **region** do you want to use (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-            `Create a BigQuery table (gcp.bigquery_table) in project solar-dialect-264808. The user was asked in order for (1) Table ID (resource_name), (2) parent Dataset ID (config.dataset_id), and (3) region, and replied: "${reply}" (default region asia-south2 if not specified; map positional values in that exact order without swapping or stripping hyphens from table_id unless explicitly labeled). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a BigQuery table (gcp.bigquery_table) in project solar-dialect-264808. The user was asked in order for (1) Table ID (resource_name), (2) parent Dataset ID (config.dataset_id), and (3) region, and replied: "${reply}" (default region asia-south2 if not specified; map positional values in that exact order without swapping or stripping hyphens from table_id unless explicitly labeled). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -792,7 +792,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **Pub/Sub Subscription** to be named, which **Pub/Sub Topic** should it attach to, and in which **region**?',
         buildAgentPrompt: (reply) =>
-            `Create a Pub/Sub subscription (gcp.pubsub_subscription) in project solar-dialect-264808. The user was asked in order for (1) Subscription name (resource_name), (2) parent Pub/Sub Topic name (config.topic), and (3) region, and replied: "${reply}" (map positional values in that exact order unless explicitly labeled). Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+          `Create a Pub/Sub subscription (gcp.pubsub_subscription) in project solar-dialect-264808. The user was asked in order for (1) Subscription name (resource_name), (2) parent Pub/Sub Topic name (config.topic), and (3) region, and replied: "${reply}" (map positional values in that exact order unless explicitly labeled). Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -1330,17 +1330,34 @@ export default function StudioApp() {
   const workspaceContainerRef = useRef(null)
   const [taasRightTab, setTaasRightTab] = useState('editor')
 
-  // 3. Chat Sessions State (Starts empty so chat opens in the middle like Gemini)
+  // 3. Chat Sessions State (Strictly isolated per service: 'taas' vs 'dataops')
   const [chatSessions, setChatSessions] = useState([
-    { id: 'session-1', title: 'New Infrastructure Chat', service: 'taas', createdAt: 'Just now', messages: [] }
+    { id: 'taas-session-1', title: 'New Infrastructure Chat', service: 'taas', createdAt: 'Just now', messages: [] },
+    { id: 'dataops-session-1', title: 'New DataOps Query', service: 'dataops', createdAt: 'Just now', messages: [] }
   ])
-  const [activeSessionId, setActiveSessionId] = useState('session-1')
-  const [taasInput, setTaasInput] = useState('')
-  const [taasLoading, setTaasLoading] = useState(false)
+  const [activeSessionByService, setActiveSessionByService] = useState({
+    taas: 'taas-session-1',
+    dataops: 'dataops-session-1'
+  })
+  const [inputByService, setInputByService] = useState({ taas: '', dataops: '' })
+  const [loadingByService, setLoadingByService] = useState({ taas: false, dataops: false })
   const taasChatEndRef = useRef(null)
 
-  const activeSession = chatSessions.find((s) => s.id === activeSessionId) || chatSessions[0]
+  const serviceSessions = chatSessions.filter((s) => (s.service || 'taas') === selectedService)
+  const activeSessionId = activeSessionByService[selectedService] || serviceSessions[0]?.id || ''
+  const activeSession =
+    serviceSessions.find((s) => s.id === activeSessionId) || serviceSessions[0] || chatSessions[0]
   const taasMessages = activeSession ? activeSession.messages : []
+  const taasInput = inputByService[selectedService] || ''
+  const setTaasInput = (val) =>
+    setInputByService((prev) => ({
+      ...prev,
+      [selectedService]: typeof val === 'function' ? val(prev[selectedService] || '') : val
+    }))
+  const taasLoading = Boolean(loadingByService[selectedService])
+  const setServiceLoading = (svc, isLoading) =>
+    setLoadingByService((prev) => ({ ...prev, [svc]: isLoading }))
+  const setTaasLoading = (isLoading) => setServiceLoading('taas', isLoading)
 
   // 4. Pre-Plan Editor, Approval Gate, Docs & Resources State
   const [artifactFiles, setArtifactFiles] = useState(DEFAULT_STARTER_FILES)
@@ -1421,10 +1438,10 @@ export default function StudioApp() {
     }
   }, [authUser])
 
-  const updateActiveSessionMessages = (updater) => {
+  const updateSessionMessages = (targetSessionId, updater) => {
     setChatSessions((prev) =>
       prev.map((s) => {
-        if (s.id !== activeSessionId) return s
+        if (s.id !== targetSessionId) return s
         const nextMsgs = typeof updater === 'function' ? updater(s.messages) : updater
         const firstUser = nextMsgs.find((m) => m.role === 'user')
         const title = firstUser
@@ -1435,8 +1452,32 @@ export default function StudioApp() {
     )
   }
 
+  const updateActiveSessionMessages = (updater) => {
+    updateSessionMessages(activeSessionId, updater)
+  }
+
+  const handleSelectService = (nextService) => {
+    setSelectedService(nextService)
+    setDropdownOpen(false)
+    const existingForService = chatSessions.filter((s) => (s.service || 'taas') === nextService)
+    if (existingForService.length === 0) {
+      const freshId = `${nextService}-${Date.now()}`
+      const freshSession = {
+        id: freshId,
+        title: nextService === 'dataops' ? 'New DataOps Query' : 'New Infrastructure Chat',
+        service: nextService,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        messages: []
+      }
+      setChatSessions((prev) => [freshSession, ...prev])
+      setActiveSessionByService((prev) => ({ ...prev, [nextService]: freshId }))
+    } else if (!existingForService.some((s) => s.id === activeSessionByService[nextService])) {
+      setActiveSessionByService((prev) => ({ ...prev, [nextService]: existingForService[0].id }))
+    }
+  }
+
   const handleNewChat = () => {
-    const newId = `session-${Date.now()}`
+    const newId = `${selectedService}-${Date.now()}`
     const newSession = {
       id: newId,
       title: selectedService === 'dataops' ? 'New DataOps Query' : 'New Infrastructure Chat',
@@ -1445,21 +1486,34 @@ export default function StudioApp() {
       messages: []
     }
     setChatSessions((prev) => [newSession, ...prev])
-    setActiveSessionId(newId)
-    setPendingOneClickItem(null)
-    setPendingPlan(null)
+    setActiveSessionByService((prev) => ({ ...prev, [selectedService]: newId }))
+    if (selectedService === 'taas') {
+      setPendingOneClickItem(null)
+      setPendingPlan(null)
+    }
   }
 
   const handleDeleteChatSession = (e, idToDelete) => {
     e.stopPropagation()
-    if (chatSessions.length <= 1) {
-      handleNewChat()
-      setChatSessions((prev) => prev.filter((s) => s.id !== idToDelete))
+    const currentSvcSessions = chatSessions.filter((s) => (s.service || 'taas') === selectedService)
+    if (currentSvcSessions.length <= 1) {
+      const freshId = `${selectedService}-${Date.now()}`
+      const freshSession = {
+        id: freshId,
+        title: selectedService === 'dataops' ? 'New DataOps Query' : 'New Infrastructure Chat',
+        service: selectedService,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        messages: []
+      }
+      setChatSessions((prev) => [freshSession, ...prev.filter((s) => s.id !== idToDelete)])
+      setActiveSessionByService((prev) => ({ ...prev, [selectedService]: freshId }))
       return
     }
-    const remaining = chatSessions.filter((s) => s.id !== idToDelete)
-    setChatSessions(remaining)
-    if (activeSessionId === idToDelete) setActiveSessionId(remaining[0].id)
+    const remainingForService = currentSvcSessions.filter((s) => s.id !== idToDelete)
+    setChatSessions((prev) => prev.filter((s) => s.id !== idToDelete))
+    if (activeSessionId === idToDelete) {
+      setActiveSessionByService((prev) => ({ ...prev, [selectedService]: remainingForService[0].id }))
+    }
   }
 
   const authenticate = (user, pass) => {
@@ -1923,20 +1977,24 @@ export default function StudioApp() {
   }
 
   const handleChatSend = async (customPrompt = null) => {
-    const promptText = (customPrompt ?? taasInput).trim()
-    if (!promptText || taasLoading) return
+    const targetService = selectedService
+    const targetSessionId = activeSessionId
+    const promptText = (customPrompt ?? (inputByService[targetService] || '')).trim()
+    if (!promptText || loadingByService[targetService]) return
 
-    updateActiveSessionMessages((prev) => [...prev, { role: 'user', content: promptText }])
-    if (!customPrompt) setTaasInput('')
-    setTaasLoading(true)
+    updateSessionMessages(targetSessionId, (prev) => [...prev, { role: 'user', content: promptText }])
+    if (!customPrompt) {
+      setInputByService((prev) => ({ ...prev, [targetService]: '' }))
+    }
+    setServiceLoading(targetService, true)
 
-    if (selectedService === 'dataops') {
+    if (targetService === 'dataops') {
       try {
         const res = await axios.post(`${API_BASE}/api/dataops/chat`, {
           message: promptText,
-          session_id: activeSessionId
+          session_id: targetSessionId
         })
-        updateActiveSessionMessages((prev) => [
+        updateSessionMessages(targetSessionId, (prev) => [
           ...prev,
           {
             role: 'assistant',
@@ -1945,12 +2003,12 @@ export default function StudioApp() {
           }
         ])
       } catch (err) {
-        updateActiveSessionMessages((prev) => [
+        updateSessionMessages(targetSessionId, (prev) => [
           ...prev,
           { role: 'assistant', content: `Error querying Agentic DataOps: ${err.message}` }
         ])
       } finally {
-        setTaasLoading(false)
+        setServiceLoading('dataops', false)
       }
       return
     }
@@ -1966,10 +2024,10 @@ export default function StudioApp() {
     try {
       const res = await axios.post(`${API_BASE}/api/taas/chat`, {
         message: outboundMessage,
-        session_id: activeSessionId,
+        session_id: targetSessionId,
         provider: selectedCloud
       })
-      updateActiveSessionMessages((prev) => [
+      updateSessionMessages(targetSessionId, (prev) => [
         ...prev,
         { role: 'assistant', content: res.data.response || 'Completed.' }
       ])
@@ -1992,12 +2050,12 @@ export default function StudioApp() {
       }
       fetchTaasResources(false, respCloud)
     } catch (err) {
-      updateActiveSessionMessages((prev) => [
+      updateSessionMessages(targetSessionId, (prev) => [
         ...prev,
         { role: 'assistant', content: `Error communicating with TaaS Agent: ${err.response?.data?.detail || err.message}` }
       ])
     } finally {
-      setTaasLoading(false)
+      setServiceLoading('taas', false)
     }
   }
 
@@ -2495,13 +2553,14 @@ export default function StudioApp() {
             <div className="sidebar-section history-section">
               <p className="sidebar-label">Chats &amp; History</p>
               <div className="chat-history-list">
-                {chatSessions.map((session) => (
+                {serviceSessions.map((session) => (
                   <div
                     key={session.id}
                     className={`history-item ${session.id === activeSessionId ? 'active' : ''}`}
                     onClick={() => {
-                      setActiveSessionId(session.id)
-                      if (session.service) setSelectedService(session.service)
+                      const svc = session.service || selectedService
+                      setActiveSessionByService((prev) => ({ ...prev, [svc]: session.id }))
+                      setSelectedService(svc)
                     }}
                   >
                     <MessageSquare size={14} className="history-icon" />
@@ -2509,7 +2568,7 @@ export default function StudioApp() {
                       <span className="history-title">{session.title}</span>
                       <span className="history-meta">{session.createdAt}</span>
                     </div>
-                    {chatSessions.length > 1 && (
+                    {serviceSessions.length > 1 && (
                       <button
                         className="history-delete-btn"
                         onClick={(e) => handleDeleteChatSession(e, session.id)}
@@ -2607,10 +2666,7 @@ export default function StudioApp() {
                 <button
                   type="button"
                   className={`custom-dropdown-option ${selectedService === 'taas' ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedService('taas')
-                    setDropdownOpen(false)
-                  }}
+                  onClick={() => handleSelectService('taas')}
                 >
                   <div className="opt-icon taas"><Cloud size={18} /></div>
                   <div className="opt-text">
@@ -2622,10 +2678,7 @@ export default function StudioApp() {
                 <button
                   type="button"
                   className={`custom-dropdown-option ${selectedService === 'dataops' ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedService('dataops')
-                    setDropdownOpen(false)
-                  }}
+                  onClick={() => handleSelectService('dataops')}
                 >
                   <div className="opt-icon dataops"><Activity size={18} /></div>
                   <div className="opt-text">
