@@ -8,7 +8,8 @@ import {
   Layers, AlertTriangle, Trash2, Save, Sparkles,
   Server, Activity, Search, FileCode, MessageSquare, Plus,
   ChevronDown, ChevronRight, PanelRightClose, PanelRightOpen, Check, ShieldCheck,
-  HardDrive, Cpu, Zap, Copy, BarChart3, TrendingUp, PieChart
+  HardDrive, Cpu, Zap, Copy, BarChart3, TrendingUp, PieChart, X,
+  ChevronsLeft, ChevronsRight, Maximize2, Minimize2, Pencil, Eye
 } from 'lucide-react'
 import './StudioLight.css'
 
@@ -609,7 +610,7 @@ const AWS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **AWS Glue Table** to be named, which parent **Glue Database** should it live in, optional **columns JSON** (e.g. `[{"name":"id","type":"string"}]`), and which **AWS region** (default `ap-south-1`)?',
         buildAgentPrompt: (reply) =>
-          `Create an AWS Glue Catalog table (aws.glue_table) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Pass database_name (and optional columns) in config. Use generate_resource_files once for glue_table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+            `Create an AWS Glue Catalog table (aws.glue_table) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) AWS Glue Table name (resource_name), (2) parent Glue Database name (config.database_name), (3) optional columns JSON, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass database_name (and optional columns) in config. Use generate_resource_files once for glue_table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -670,7 +671,7 @@ const AWS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What **SNS Topic** (topic name or ARN) should this subscribe to, what **protocol** (`email`, `sqs`, `https`, `lambda`), what **endpoint** (e.g. email address, queue ARN, or URL), and which **AWS region** (default `ap-south-1`)?',
         buildAgentPrompt: (reply) =>
-          `Create an Amazon SNS subscription (aws.sns_subscription) using GCS remote state project solar-dialect-264808 with these details: ${reply} (default AWS region ap-south-1 if not specified). Pass topic (or topic_arn), protocol, and endpoint in config. Use generate_resource_files once for sns_subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+            `Create an Amazon SNS subscription (aws.sns_subscription) using GCS remote state project solar-dialect-264808. The user was asked in order for (1) SNS Topic name or ARN, (2) protocol, (3) endpoint, and (4) AWS region, and replied: "${reply}" (default AWS region ap-south-1 if not specified; map positional values in that exact order unless explicitly labeled). Pass topic (or topic_arn), protocol, and endpoint in config. Use generate_resource_files once for sns_subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -703,7 +704,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **BigQuery Table** to be named, which **Dataset ID** should it be created in, and which **region** do you want to use (e.g., `asia-south2`)?',
         buildAgentPrompt: (reply) =>
-          `Create a BigQuery table in project solar-dialect-264808 with these details: ${reply} (default region asia-south2 if not specified). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+            `Create a BigQuery table (gcp.bigquery_table) in project solar-dialect-264808. The user was asked in order for (1) Table ID (resource_name), (2) parent Dataset ID (config.dataset_id), and (3) region, and replied: "${reply}" (default region asia-south2 if not specified; map positional values in that exact order without swapping or stripping hyphens from table_id unless explicitly labeled). Use generate_resource_files once for table.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   },
@@ -791,7 +792,7 @@ const TAAS_UMBRELLA_CATALOG = [
         assistantAsk:
           'What would you like the **Pub/Sub Subscription** to be named, which **Pub/Sub Topic** should it attach to, and in which **region**?',
         buildAgentPrompt: (reply) =>
-          `Create a Pub/Sub subscription in project solar-dialect-264808 with these details: ${reply}. Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
+            `Create a Pub/Sub subscription (gcp.pubsub_subscription) in project solar-dialect-264808. The user was asked in order for (1) Subscription name (resource_name), (2) parent Pub/Sub Topic name (config.topic), and (3) region, and replied: "${reply}" (map positional values in that exact order unless explicitly labeled). Use generate_resource_files once for subscription.tf and run plan_resource. In your response, state that the plan is ready and show the code block only once.`
       }
     ]
   }
@@ -1318,8 +1319,12 @@ export default function StudioApp() {
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const dropdownRef = useRef(null)
 
-  // 2. Right Panel State (Minimize + Cursor Drag Width)
+  // 2. Right Panel & Left Sidebar State (Minimize + Maximize + Cursor Drag Width)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 1280
+  )
   const [panelCollapsed, setPanelCollapsed] = useState(false)
+  const [codeMaximized, setCodeMaximized] = useState(false)
   const [panelWidthPct, setPanelWidthPct] = useState(54)
   const [isDraggingPanel, setIsDraggingPanel] = useState(false)
   const workspaceContainerRef = useRef(null)
@@ -1344,6 +1349,10 @@ export default function StudioApp() {
   const [editorDirty, setEditorDirty] = useState(false)
   const [savingFile, setSavingFile] = useState(false)
   const [editorStatusMsg, setEditorStatusMsg] = useState('')
+  const [fileFilter, setFileFilter] = useState('')
+  const [copiedCode, setCopiedCode] = useState(false)
+  const [isEditingCode, setIsEditingCode] = useState(false)
+  const codeTextareaRef = useRef(null)
 
   const [pendingPlan, setPendingPlan] = useState(null)
   const [approvalDecision, setApprovalDecision] = useState('apply')
@@ -1381,7 +1390,7 @@ export default function StudioApp() {
       const box = workspaceContainerRef.current?.getBoundingClientRect()
       if (!box || box.width <= 0) return
       const pct = ((box.right - e.clientX) / box.width) * 100
-      setPanelWidthPct(Math.min(76, Math.max(26, pct)))
+      setPanelWidthPct(Math.min(82, Math.max(26, pct)))
     }
     const onUp = () => {
       setIsDraggingPanel(false)
@@ -1399,6 +1408,7 @@ export default function StudioApp() {
       document.body.style.userSelect = ''
     }
   }, [isDraggingPanel])
+
 
   useEffect(() => {
     taasChatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -1555,6 +1565,7 @@ export default function StudioApp() {
     setEditorContent(baseStarters[defaultFile]?.content || '')
     setEditorDirty(false)
     setEditorStatusMsg('')
+    setFileFilter('')
     await fetchTaasArtifacts(defaultFile, false, nextCloud, false)
     await fetchTaasResources(false, nextCloud)
   }
@@ -1598,6 +1609,13 @@ export default function StudioApp() {
   }
 
   const handleEditorKeyDown = (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault()
+      if (!savingFile) {
+        handleSaveArtifactCode()
+      }
+      return
+    }
     if ((e.ctrlKey || e.metaKey) && (e.key === '/' || e.code === 'Slash')) {
       e.preventDefault()
       const textarea = e.target
@@ -1642,9 +1660,68 @@ export default function StudioApp() {
     setSelectedFile(fileName)
     setEditorDirty(false)
     setEditorStatusMsg('')
+    setIsEditingCode(false)
     const defaultMap = selectedCloud === 'aws' ? AWS_DEFAULT_STARTER_FILES : DEFAULT_STARTER_FILES
     const fileObj = artifactFiles[fileName] || defaultMap[fileName]
     setEditorContent(fileObj ? fileObj.content : '')
+  }
+
+  const handleToggleEditCode = () => {
+    setIsEditingCode((prev) => {
+      const next = !prev
+      if (next) {
+        requestAnimationFrame(() => codeTextareaRef.current?.focus())
+      }
+      return next
+    })
+  }
+
+  const renderHclLineTokens = (lineText) => {
+    if (!lineText) return '\u00A0'
+    const isComment = /^\s*#/.test(lineText)
+    const parts = lineText.split(/(\s+)/)
+    return parts.map((part, pIdx) => {
+      if (!part) return null
+      if (/^\s+$/.test(part)) {
+        return <span key={pIdx}>{part}</span>
+      }
+      if (part.includes('/')) {
+        const segs = part.split('/')
+        return (
+          <span key={pIdx} className={isComment ? 'hcl-token-comment' : undefined}>
+            {segs.map((seg, sIdx) => {
+              const isLast = sIdx === segs.length - 1
+              const label = isLast ? seg : `${seg}/`
+              return (
+                <span key={sIdx}>
+                  {label && <span className="hcl-nowrap-segment">{label}</span>}
+                  {!isLast && <wbr />}
+                </span>
+              )
+            })}
+          </span>
+        )
+      }
+      return (
+        <span
+          key={pIdx}
+          className={`hcl-nowrap-segment ${isComment ? 'hcl-token-comment' : ''}`}
+        >
+          {part}
+        </span>
+      )
+    })
+  }
+
+  const handleCopyEditorCode = async () => {
+    if (!editorContent) return
+    try {
+      await navigator.clipboard.writeText(editorContent)
+      setCopiedCode(true)
+      setTimeout(() => setCopiedCode(false), 1500)
+    } catch {
+      // Clipboard API unavailable
+    }
   }
 
   const handleSaveArtifactCode = async () => {
@@ -2218,6 +2295,26 @@ export default function StudioApp() {
   const activeAccountOrProject = selectedCloud === 'aws' ? AWS_ACCOUNT_ID : GCP_PROJECT_ID
   const activeAccountLabel = selectedCloud === 'aws' ? 'Account ID' : 'Project'
   const currentFileMeta = artifactFiles[selectedFile] || activeStarterDefaults[selectedFile] || {}
+  const allExplorerFiles = activeFileList.map((f) => {
+    const meta = artifactFiles[f.name] || activeStarterDefaults[f.name] || {}
+    return {
+      ...f,
+      meta,
+      isArtifact: Boolean(meta?.is_artifact)
+    }
+  })
+  const normalizedFileFilter = fileFilter.trim().toLowerCase()
+  const filteredExplorerFiles = allExplorerFiles.filter((f) => {
+    if (!normalizedFileFilter) return true
+    return (
+      f.label.toLowerCase().includes(normalizedFileFilter) ||
+      (f.desc || '').toLowerCase().includes(normalizedFileFilter)
+    )
+  })
+  const explorerArtifacts = filteredExplorerFiles.filter((f) => f.isArtifact)
+  const explorerTemplates = filteredExplorerFiles.filter((f) => !f.isArtifact)
+  const longestFileChars = Math.max(12, ...allExplorerFiles.map((f) => (f.label || '').length))
+  const explorerAutoWidthPx = Math.round(longestFileChars * 7 + 62)
   const archivedTotalCount = Object.values(taasResources.deactivated || {}).reduce(
     (acc, list) => acc + (list?.length || 0),
     0
@@ -2305,97 +2402,183 @@ export default function StudioApp() {
     <div className="platform-shell">
 
       {/* LEFT SIDEBAR */}
-      <aside className="platform-sidebar">
-        <button className="new-chat-btn" onClick={handleNewChat}>
-          <Plus size={17} />
-          <span>New chat</span>
-        </button>
+      <aside className={`platform-sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
+        {sidebarCollapsed ? (
+          <div className="sidebar-slim-rail">
+            <button
+              type="button"
+              className="sidebar-rail-btn"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
+            >
+              <ChevronsRight size={16} />
+            </button>
 
-        <div className="sidebar-section history-section">
-          <p className="sidebar-label">Chats & History</p>
-          <div className="chat-history-list">
-            {chatSessions.map((session) => (
-              <div
-                key={session.id}
-                className={`history-item ${session.id === activeSessionId ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveSessionId(session.id)
-                  if (session.service) setSelectedService(session.service)
-                }}
-              >
-                <MessageSquare size={14} className="history-icon" />
-                <div className="history-text">
-                  <span className="history-title">{session.title}</span>
-                  <span className="history-meta">{session.createdAt}</span>
-                </div>
-                {chatSessions.length > 1 && (
-                  <button
-                    className="history-delete-btn"
-                    onClick={(e) => handleDeleteChatSession(e, session.id)}
-                    title="Delete chat"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+            <button
+              type="button"
+              className="sidebar-rail-btn primary"
+              onClick={handleNewChat}
+              title="New chat"
+              aria-label="New chat"
+            >
+              <Plus size={17} />
+            </button>
 
-        {selectedService === 'taas' && (
-          <div className="sidebar-section">
-            <p className="sidebar-label">1-Click TaaS ({activeCloudLabel})</p>
-            <div className="umbrella-catalog-list">
-              {activeUmbrellaCatalog.map((group) => {
-                const GroupIcon = group.icon
-                const isOpen = openUmbrella === group.id
-                return (
-                  <div key={group.id} className={`umbrella-group ${isOpen ? 'open' : ''}`}>
+            <button
+              type="button"
+              className="sidebar-rail-btn"
+              onClick={() => setSidebarCollapsed(false)}
+              title="Chats & History"
+              aria-label="Chats & History"
+            >
+              <MessageSquare size={16} />
+            </button>
+
+            {selectedService === 'taas' && (
+              <>
+                <div className="sidebar-rail-divider" />
+                {activeUmbrellaCatalog.map((group) => {
+                  const GroupIcon = group.icon
+                  return (
                     <button
+                      key={group.id}
                       type="button"
-                      className="umbrella-header-btn"
-                      onClick={() => setOpenUmbrella((prev) => (prev === group.id ? '' : group.id))}
+                      className={`sidebar-rail-btn ${openUmbrella === group.id ? 'active' : ''}`}
+                      onClick={() => {
+                        setOpenUmbrella(group.id)
+                        setSidebarCollapsed(false)
+                      }}
+                      title={`1-Click TaaS: ${group.label}`}
+                      aria-label={group.label}
                     >
-                      <span className="umbrella-title-left">
-                        <GroupIcon size={14} className="umbrella-icon" />
-                        <span>{group.label}</span>
-                      </span>
-                      <ChevronRight size={14} className={`umbrella-chevron ${isOpen ? 'rotated' : ''}`} />
+                      <GroupIcon size={16} />
                     </button>
-                    {isOpen && (
-                      <div className="umbrella-children">
-                        {group.items.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="umbrella-item-btn"
-                            onClick={() => handleOpenResourcePrompt(item)}
-                          >
-                            <span className="umbrella-item-dot" />
-                            <span>{item.label}</span>
-                          </button>
-                        ))}
-                      </div>
+                  )
+                })}
+              </>
+            )}
+
+            <div className="sidebar-rail-bottom">
+              <div className="user-avatar compact" title={`${authUser.displayName} (${activeAccountOrProject})`}>
+                {authUser.username?.[0]?.toUpperCase() || 'D'}
+              </div>
+              <button
+                type="button"
+                className="sidebar-rail-btn danger"
+                onClick={() => setAuthUser(null)}
+                title="Switch Role / Sign Out"
+                aria-label="Sign Out"
+              >
+                <LogOut size={15} />
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="sidebar-top-row">
+              <button className="new-chat-btn" onClick={handleNewChat}>
+                <Plus size={17} />
+                <span>New chat</span>
+              </button>
+              <button
+                type="button"
+                className="sidebar-collapse-btn"
+                onClick={() => setSidebarCollapsed(true)}
+                title="Collapse sidebar"
+                aria-label="Collapse sidebar"
+              >
+                <ChevronsLeft size={16} />
+              </button>
+            </div>
+
+            <div className="sidebar-section history-section">
+              <p className="sidebar-label">Chats &amp; History</p>
+              <div className="chat-history-list">
+                {chatSessions.map((session) => (
+                  <div
+                    key={session.id}
+                    className={`history-item ${session.id === activeSessionId ? 'active' : ''}`}
+                    onClick={() => {
+                      setActiveSessionId(session.id)
+                      if (session.service) setSelectedService(session.service)
+                    }}
+                  >
+                    <MessageSquare size={14} className="history-icon" />
+                    <div className="history-text">
+                      <span className="history-title">{session.title}</span>
+                      <span className="history-meta">{session.createdAt}</span>
+                    </div>
+                    {chatSessions.length > 1 && (
+                      <button
+                        className="history-delete-btn"
+                        onClick={(e) => handleDeleteChatSession(e, session.id)}
+                        title="Delete chat"
+                      >
+                        <Trash2 size={12} />
+                      </button>
                     )}
                   </div>
-                )
-              })}
+                ))}
+              </div>
             </div>
-          </div>
-        )}
 
-        <div className="sidebar-footer">
-          <div className="user-badge-row">
-            <div className="user-avatar">D</div>
-            <div className="user-meta">
-              <strong>{authUser.displayName}</strong>
-              <span>{activeAccountOrProject}</span>
+            {selectedService === 'taas' && (
+              <div className="sidebar-section">
+                <p className="sidebar-label">1-Click TaaS ({activeCloudLabel})</p>
+                <div className="umbrella-catalog-list">
+                  {activeUmbrellaCatalog.map((group) => {
+                    const GroupIcon = group.icon
+                    const isOpen = openUmbrella === group.id
+                    return (
+                      <div key={group.id} className={`umbrella-group ${isOpen ? 'open' : ''}`}>
+                        <button
+                          type="button"
+                          className="umbrella-header-btn"
+                          onClick={() => setOpenUmbrella((prev) => (prev === group.id ? '' : group.id))}
+                        >
+                          <span className="umbrella-title-left">
+                            <GroupIcon size={14} className="umbrella-icon" />
+                            <span>{group.label}</span>
+                          </span>
+                          <ChevronRight size={14} className={`umbrella-chevron ${isOpen ? 'rotated' : ''}`} />
+                        </button>
+                        {isOpen && (
+                          <div className="umbrella-children">
+                            {group.items.map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                className="umbrella-item-btn"
+                                onClick={() => handleOpenResourcePrompt(item)}
+                              >
+                                <span className="umbrella-item-dot" />
+                                <span>{item.label}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="sidebar-footer">
+              <div className="user-badge-row">
+                <div className="user-avatar">{authUser.username?.[0]?.toUpperCase() || 'D'}</div>
+                <div className="user-meta">
+                  <strong>{authUser.displayName}</strong>
+                  <span>{activeAccountOrProject}</span>
+                </div>
+              </div>
+              <button className="logout-icon-btn" onClick={() => setAuthUser(null)} title="Switch Role / Sign Out">
+                <LogOut size={16} />
+              </button>
             </div>
-          </div>
-          <button className="logout-icon-btn" onClick={() => setAuthUser(null)} title="Switch Role / Sign Out">
-            <LogOut size={16} />
-          </button>
-        </div>
+          </>
+        )}
       </aside>
 
       {/* MAIN WORKSPACE */}
@@ -2447,7 +2630,7 @@ export default function StudioApp() {
                   <div className="opt-icon dataops"><Activity size={18} /></div>
                   <div className="opt-text">
                     <strong>Agentic DataOps</strong>
-                    <span>ServiceNow Incident & MTTR Analytics</span>
+                    <span>ServiceNow Incident &amp; MTTR Analytics</span>
                   </div>
                   {selectedService === 'dataops' && <Check size={16} className="opt-check" />}
                 </button>
@@ -2482,7 +2665,7 @@ export default function StudioApp() {
         {selectedService === 'taas' ? (
           <div
             ref={workspaceContainerRef}
-            className={`taas-workspace-container ${panelCollapsed ? 'panel-collapsed' : ''} ${isDraggingPanel ? 'is-resizing' : ''}`}
+            className={`taas-workspace-container ${panelCollapsed ? 'panel-collapsed' : ''} ${codeMaximized && !panelCollapsed ? 'code-maximized' : ''} ${isDraggingPanel ? 'is-resizing' : ''}`}
           >
             {/* LEFT PANE: Chat starts in the middle like Gemini when empty */}
             <section className="taas-chat-column">
@@ -2728,7 +2911,7 @@ export default function StudioApp() {
                       </button>
                     </div>
 
-                    {/* State File Path Badge + Minimize Button on the Right Panel */}
+                    {/* State File Path Badge + Maximize + Minimize Controls on Right Panel */}
                     <div className="panel-window-controls">
                       <div className="workbench-state-pill" title="Authoritative GCS Remote State">
                         <span className="state-dot" />
@@ -2736,9 +2919,22 @@ export default function StudioApp() {
                       </div>
                       <button
                         type="button"
+                        className={`win-ctrl-btn ${codeMaximized ? 'active' : ''}`}
+                        onClick={() => setCodeMaximized((v) => !v)}
+                        title={codeMaximized ? 'Restore split view' : 'Maximize panel'}
+                        aria-label={codeMaximized ? 'Restore split view' : 'Maximize panel'}
+                      >
+                        {codeMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                      </button>
+                      <button
+                        type="button"
                         className="win-ctrl-btn"
-                        onClick={() => setPanelCollapsed(true)}
+                        onClick={() => {
+                          setCodeMaximized(false)
+                          setPanelCollapsed(true)
+                        }}
                         title="Minimize Panel"
+                        aria-label="Minimize Panel"
                       >
                         <PanelRightClose size={15} />
                       </button>
@@ -2747,41 +2943,66 @@ export default function StudioApp() {
 
                   {taasRightTab === 'editor' && (
                     <div className="editor-pane">
-                      <div className="file-tabs-bar">
-                        {activeFileList.map((f) => {
-                          const meta = artifactFiles[f.name] || activeStarterDefaults[f.name]
-                          return (
-                            <button
-                              key={f.name}
-                              className={`file-tab-pill ${selectedFile === f.name ? 'selected' : ''}`}
-                              onClick={() => handleSelectArtifactFile(f.name)}
-                            >
-                              <FileCode size={13} />
-                              <span>{f.label}</span>
-                              {meta?.is_artifact && <span className="resource-dot" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-
                       <div className="editor-toolbar">
-                        <div className="file-path-label">
+                        <div className="editor-toolbar-left">
                           <span className={`source-badge ${currentFileMeta.is_artifact ? 'artifact' : 'starter'}`}>
-                            {currentFileMeta.is_artifact ? 'Artifact' : 'Starter'}
+                            {currentFileMeta.is_artifact ? 'Artifact' : 'Template'}
                           </span>
-                          <code>{currentFileMeta.source_path || `terraform_starters/${selectedFile}`}</code>
-                          {editorDirty && <span className="unsaved-pill">● Modified</span>}
+                          <code
+                            className="editor-path-code"
+                            title={currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
+                          >
+                            {currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
+                          </code>
+                          {editorDirty && <span className="unsaved-pill">● Unsaved</span>}
                         </div>
 
                         <div className="editor-actions">
-                          <button className="tool-btn secondary" onClick={() => handleSyncTerraformState(selectedFile)} disabled={loadingResources} title="Sync local HCL files with remote GCS Terraform state">
-                            <RefreshCw className={loadingResources ? 'spin' : ''} size={13} /> Sync
+                          <button
+                            type="button"
+                            className="tool-icon-btn"
+                            onClick={() => handleSyncTerraformState(selectedFile)}
+                            disabled={loadingResources}
+                            title="Sync local HCL files with remote GCS Terraform state"
+                            aria-label="Sync Terraform state"
+                          >
+                            <RefreshCw className={loadingResources ? 'spin' : ''} size={14} />
                           </button>
-                          <button className="tool-btn primary" onClick={handleSaveArtifactCode} disabled={savingFile}>
+                          <button
+                            type="button"
+                            className={`tool-icon-btn ${copiedCode ? 'copied' : ''}`}
+                            onClick={handleCopyEditorCode}
+                            title="Copy file code"
+                            aria-label="Copy code"
+                          >
+                            {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                          </button>
+                          <button
+                            type="button"
+                            className={`tool-btn secondary mode-toggle-btn ${isEditingCode ? 'active' : ''}`}
+                            onClick={handleToggleEditCode}
+                            title={isEditingCode ? 'Switch to Viewer mode (clean / wrapping)' : 'Edit HCL code'}
+                          >
+                            {isEditingCode ? <Eye size={13} /> : <Pencil size={13} />}
+                            <span>{isEditingCode ? 'View' : 'Edit'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`tool-btn primary ${editorDirty ? 'is-dirty' : ''}`}
+                            onClick={handleSaveArtifactCode}
+                            disabled={savingFile}
+                            title="Save edits to artifacts (Ctrl+S)"
+                          >
                             {savingFile ? <Loader2 className="spin" size={13} /> : <Save size={13} />}
-                            <span>Save to Artifacts</span>
+                            <span>Save</span>
                           </button>
-                          <button className="tool-btn plan-btn" onClick={handleRunTerraformPlan} disabled={runningPlanOrApply}>
+                          <button
+                            type="button"
+                            className="tool-btn plan-btn"
+                            onClick={handleRunTerraformPlan}
+                            disabled={runningPlanOrApply}
+                            title="Run Terraform Plan"
+                          >
                             {runningPlanOrApply ? <Loader2 className="spin" size={13} /> : <Play size={13} />}
                             <span>Plan</span>
                           </button>
@@ -2790,16 +3011,109 @@ export default function StudioApp() {
 
                       {editorStatusMsg && <div className="editor-status-banner">{editorStatusMsg}</div>}
 
-                      <textarea
-                        className="hcl-code-textarea"
-                        value={editorContent}
-                        onKeyDown={handleEditorKeyDown}
-                        onChange={(e) => {
-                          setEditorContent(e.target.value)
-                          setEditorDirty(true)
-                        }}
-                        spellCheck={false}
-                      />
+                      <div className="editor-workbench-body">
+                        <aside
+                          className="code-file-explorer"
+                          style={{ width: 'max-content', minWidth: `${explorerAutoWidthPx}px` }}
+                        >
+                          <div className="explorer-controls">
+                            <div className="explorer-search-box">
+                              <Search size={13} className="explorer-search-icon" />
+                              <input
+                                type="text"
+                                size={1}
+                                placeholder="Filter files..."
+                                value={fileFilter}
+                                onChange={(e) => setFileFilter(e.target.value)}
+                              />
+                              {fileFilter && (
+                                <button
+                                  type="button"
+                                  className="explorer-clear-btn"
+                                  onClick={() => setFileFilter('')}
+                                  aria-label="Clear filter"
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="explorer-list-scroll">
+                            {explorerArtifacts.length > 0 && (
+                              <div className="explorer-section">
+                                <div className="explorer-section-header">
+                                  <span>ACTIVE ({explorerArtifacts.length})</span>
+                                </div>
+                                {explorerArtifacts.map((f) => (
+                                  <button
+                                    key={f.name}
+                                    type="button"
+                                    className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
+                                    onClick={() => handleSelectArtifactFile(f.name)}
+                                    title={`${f.label} — ${f.desc || 'Active Artifact'}`}
+                                  >
+                                    <span className="status-dot artifact" />
+                                    <FileCode size={13} className="explorer-file-icon" />
+                                    <span className="explorer-file-name">{f.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {explorerTemplates.length > 0 && (
+                              <div className="explorer-section">
+                                <div className="explorer-section-header">
+                                  <span>TEMPLATES ({explorerTemplates.length})</span>
+                                </div>
+                                {explorerTemplates.map((f) => (
+                                  <button
+                                    key={f.name}
+                                    type="button"
+                                    className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
+                                    onClick={() => handleSelectArtifactFile(f.name)}
+                                    title={`${f.label} — ${f.desc || 'Starter Template'}`}
+                                  >
+                                    <span className="status-dot template" />
+                                    <FileCode size={13} className="explorer-file-icon" />
+                                    <span className="explorer-file-name">{f.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {explorerArtifacts.length === 0 && explorerTemplates.length === 0 && (
+                              <div className="explorer-empty">No matching files.</div>
+                            )}
+                          </div>
+                        </aside>
+
+                        <div className="editor-code-pane">
+                          {isEditingCode ? (
+                            <textarea
+                              ref={codeTextareaRef}
+                              className="hcl-code-textarea"
+                              wrap="off"
+                              value={editorContent}
+                              onKeyDown={handleEditorKeyDown}
+                              onChange={(e) => {
+                                setEditorContent(e.target.value)
+                                setEditorDirty(true)
+                              }}
+                              spellCheck={false}
+                            />
+                          ) : (
+                            <div className="hcl-code-viewer">
+                              {(editorContent || '').split('\n').map((lineText, idx) => (
+                                <div key={idx} className="hcl-viewer-row">
+                                  <span className="hcl-line-num" aria-hidden="true">{idx + 1}</span>
+                                  <span className="hcl-line-content">{renderHclLineTokens(lineText)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -2896,6 +3210,7 @@ export default function StudioApp() {
                                           </span>
                                         </div>
                                         <button
+                                          type="button"
                                           className="deactivate-btn"
                                           onClick={() =>
                                             handleDeactivateResource(
@@ -2905,8 +3220,10 @@ export default function StudioApp() {
                                             )
                                           }
                                           disabled={loadingResources || runningPlanOrApply}
+                                          title="Deactivate resource"
+                                          aria-label="Deactivate resource"
                                         >
-                                          <Trash2 size={13} /> Deactivate
+                                          <Trash2 size={14} />
                                         </button>
                                       </div>
                                     ))}
@@ -2917,8 +3234,7 @@ export default function StudioApp() {
                           })}
                       </div>
                     </div>
-                  )
-                  }
+                  )}
                 </div>
               )}
             </section>
@@ -3022,4 +3338,3 @@ export default function StudioApp() {
     </div>
   )
 }
-

@@ -16,7 +16,7 @@ Python tools perform all operations against approved starters. Do not write raw 
   Collect: Google Cloud project ID, dataset ID (resource name), and location (e.g. `US`, `asia-south2`).
   Managed in `artifacts/gcp/dataset.tf`.
 - **Google Cloud BigQuery Table** (`gcp.bigquery_table`):
-  Collect: Google Cloud project ID, location, parent dataset ID, and table ID (resource name).
+  Collect: Google Cloud project ID, location, parent `dataset_id` (in `config={"dataset_id": dataset_id}`), and `table_id` (passed as `resource_name`; allows letters, numbers, `_`, and `-`). Never swap `table_id` and `dataset_id` or strip hyphens from `table_id`.
   Managed in `artifacts/gcp/table.tf`.
   Schema handling:
   - ALWAYS ask the user if they want to provide a schema.

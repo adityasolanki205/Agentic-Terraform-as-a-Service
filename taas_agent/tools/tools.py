@@ -1629,6 +1629,11 @@ def _validate_inputs(
             errors.append(
                 "SNS resource name must be 1-256 characters and contain letters, numbers, hyphens, or underscores."
             )
+    elif norm_type == "gcp.bigquery_table":
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,1024}", resource_name.strip()):
+            errors.append(
+                "BigQuery table ID must be 1-1024 characters and contain only letters, numbers, underscores, or hyphens."
+            )
     else:
         if not re.fullmatch(r"[A-Za-z0-9_]{1,1024}", resource_name.strip()):
             errors.append("Resource name must contain only letters, numbers, or underscores.")

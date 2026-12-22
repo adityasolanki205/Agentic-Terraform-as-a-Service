@@ -61,7 +61,7 @@ if _HAS_ADK:
 
         Currently supported resources:
         - Google Cloud BigQuery dataset ('gcp.bigquery_dataset' or 'bigquery_dataset'): project_id, location, dataset_id (resource_name). Managed in dataset.tf.
-        - Google Cloud BigQuery table ('gcp.bigquery_table' or 'bigquery_table'): project_id, location, parent dataset_id, table_id (resource_name). Pass dataset_id in config: {"dataset_id": dataset_id}. Managed in table.tf.
+        - Google Cloud BigQuery table ('gcp.bigquery_table' or 'bigquery_table'): project_id, location, parent dataset_id, table_id (resource_name; supports letters, digits, '_', and '-'). Pass dataset_id in config: {"dataset_id": dataset_id}. Never swap table_id and dataset_id or silently strip hyphens from table_id. Managed in table.tf.
         - Google Cloud Storage bucket ('gcp.storage_bucket' or 'storage_bucket'): project_id, location, bucket_name (resource_name). Pass bucket_name in config: {"bucket_name": bucket_name}. Managed in bucket.tf.
         - Google Cloud Pub/Sub topic ('gcp.pubsub_topic' or 'pubsub_topic'): project_id, topic_name (resource_name), location (default 'global'). Managed in topic.tf.
         - Google Cloud Pub/Sub subscription ('gcp.pubsub_subscription' or 'pubsub_subscription'): project_id, subscription_name (resource_name), parent topic (pass in config: {"topic": topic_name}). Managed in subscription.tf.
@@ -80,7 +80,7 @@ if _HAS_ADK:
         1. CREATE RESOURCE & PRE-PLAN CODE CUSTOMIZATION:
            - For BigQuery datasets: collect target project ID, location, and dataset ID (resource name).
            - For BigQuery tables:
-             * Collect target project ID, location, parent dataset ID, and table ID (resource name).
+             * Collect target project ID, location, parent dataset ID, and table ID (resource name). Keep the exact user-supplied `table_id` (including hyphens) and `dataset_id` — never swap them.
              * SCHEMA INQUIRY: Unless the user already provided a schema or explicitly said "without schema",
                ALWAYS explicitly ask the user:
                "Would you like to provide a schema for this table? If yes, please provide it in JSON format (e.g. `[{\"name\": \"id\", \"type\": \"STRING\", \"mode\": \"REQUIRED\"}]`). Otherwise, let me know and I will create the table without a schema."
