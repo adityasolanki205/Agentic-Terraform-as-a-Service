@@ -1,9 +1,9 @@
 # Google Compute Engine VM instance resource template.
-# Sourced at runtime to render resource blocks into artifacts/gcp/compute.tf.
-resource "google_compute_instance" "requested" {
-  name                      = var.resource_config["instance_name"]
-  machine_type              = lookup(var.resource_config, "machine_type", "e2-micro")
-  zone                      = lookup(var.resource_config, "zone", "${var.location}-a")
+# Edit values if needed and click Plan to provision.
+resource "google_compute_instance" "taas_starter_vm" {
+  name                      = "taas-starter-vm"
+  machine_type              = "e2-micro"
+  zone                      = "${var.location}-a"
   project                   = var.project_id
   allow_stopping_for_update = true
 
@@ -18,4 +18,3 @@ resource "google_compute_instance" "requested" {
     access_config {}
   }
 }
-

@@ -1,10 +1,8 @@
 # BigQuery table resource template.
-# Sourced at runtime to render resource blocks into artifacts/gcp/table.tf.
-resource "google_bigquery_table" "requested" {
+# Edit dataset_id or table_id if needed and click Plan to provision.
+resource "google_bigquery_table" "taas_starter_table" {
   project             = var.project_id
-  dataset_id          = var.resource_config["dataset_id"]
-  table_id            = var.resource_config["table_id"]
+  dataset_id          = "taas_starter_dataset"
+  table_id            = "taas_starter_table"
   deletion_protection = false
-
-  schema = lookup(var.resource_config, "schema", null)
 }

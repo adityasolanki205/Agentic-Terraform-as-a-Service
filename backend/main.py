@@ -391,11 +391,22 @@ def _ensure_request_record_for_file(
     artifacts_dir = _artifacts_dir_for_provider(prov)
     tf_path = artifacts_dir / target_file
     if not tf_path.is_file():
-        return None, (
-            f"No generated resource found in 'artifacts/{prov}/{target_file}' yet "
-            "(you are viewing the starter template). Edit a concrete resource name & save, "
-            "or create one via 1-Click TaaS / Chat first."
+        starter_info = read_artifact_code(file_name=target_file, provider=prov)
+        starter_text = (starter_info.get("files") or {}).get(target_file) or ""
+        if not starter_text.strip():
+            return None, (
+                f"No generated resource or starter template found for 'artifacts/{prov}/{target_file}'. "
+                "Create one via 1-Click TaaS / Chat first."
+            )
+        save_res = update_artifact_code(
+            file_name=target_file,
+            code_content=starter_text,
+            provider=prov,
         )
+        if save_res.get("status") != "SUCCESS" or not tf_path.is_file():
+            return None, save_res.get("message") or (
+                f"Could not initialize 'artifacts/{prov}/{target_file}' from starter template."
+            )
 
     project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808").strip()
     if prov == "aws":
@@ -409,7 +420,8 @@ def _ensure_request_record_for_file(
     text = _resolve_editor_starter_placeholders(target_file, raw_text, project_id, location)
     text = _dedupe_hcl_blocks(text)
     if text != raw_text:
-        tf_path.write_text(text, encoding="utf-8")
+        update_artifact_code(file_name=target_file, code_content=text, provider=prov)
+        text = tf_path.read_text(encoding="utf-8")
 
     # 1. Check if the user commented out an active resource block in this file (e.g. via Ctrl + /)
     active_list = list_taas_resources(project_id=project_id, include_deactivated=False, provider=prov).get("resources", [])
@@ -497,11 +509,13 @@ def _ensure_request_record_for_file(
     next_res = re.search(r'^\s*resource\s+"', text[target_match.end() :], re.MULTILINE)
     block_slice = text[target_match.start() : target_match.end() + next_res.start()] if next_res else text[target_match.start() :]
 
-    name_match = re.search(r'(?:Name|name|bucket|dataset_id|table_id)\s*=\s*"([^"]+)"', block_slice)
+    name_match = re.search(r'(?:Name|name|bucket|dataset_id|table_id|endpoint)\s*=\s*"([^"]+)"', block_slice)
     cloud_name = name_match.group(1) if name_match else tf_name
+    cloud_name = cloud_name.replace("${var.project_id}", project_id).replace("${var.location}", location)
 
     loc_match = re.search(r'^\s*(?:zone|region|aws_region|location)\s*=\s*"([^"]+)"', block_slice, re.MULTILINE)
     block_location = loc_match.group(1) if loc_match else location
+    block_location = block_location.replace("${var.location}", location)
 
     parsed_config: dict = {}
     if rtype == "aws.sns_subscription":

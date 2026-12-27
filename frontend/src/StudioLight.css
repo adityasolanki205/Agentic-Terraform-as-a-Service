@@ -1037,62 +1037,57 @@ textarea.hcl-code-textarea {
   border-radius: 20px 20px 4px 20px;
 }
 
-/* Soft, muted cloud-provider styling for mixed GCP + AWS turns */
+/* Option 4A: Clean cloud-switch divider + left cloud color stripe on assistant cards */
+.chat-turn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cloud-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0.15rem 0;
+}
+
+.cloud-section-divider::before,
+.cloud-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.cloud-section-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.7rem;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.cloud-section-pill.gcp {
+  color: var(--accent-blue);
+}
+
+.cloud-section-pill.aws {
+  color: #b45309;
+}
+
 .chat-bubble-row.assistant.cloud-gcp .bubble-card {
-  background: #f9fbff;
-  border-color: #e2ebf8;
-}
-
-.chat-bubble-row.assistant.cloud-gcp .bubble-avatar {
-  background: #f3f7fe;
-  border-color: #dce8fa;
-}
-
-.chat-bubble-row.user.cloud-gcp .bubble-card {
-  background: #f3f7fd;
-  border-color: #dde8f7;
-  color: #2b4870;
+  border-left: 3px solid #60a5fa;
 }
 
 .chat-bubble-row.assistant.cloud-aws .bubble-card {
-  background: #fdfaf5;
-  border-color: #efe2cd;
-}
-
-.chat-bubble-row.assistant.cloud-aws .bubble-avatar {
-  background: #fbf6ec;
-  border-color: #eee0c8;
-}
-
-.chat-bubble-row.user.cloud-aws .bubble-card {
-  background: #faf5ec;
-  border-color: #ede0ca;
-  color: #6b491c;
-}
-
-.msg-cloud-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  padding: 0.14rem 0.5rem;
-  border-radius: 999px;
-  margin-bottom: 0.38rem;
-  border: 1px solid transparent;
-}
-
-.msg-cloud-badge.gcp {
-  background: #f1f6fe;
-  border-color: #dbe7fa;
-  color: #3867a8;
-}
-
-.msg-cloud-badge.aws {
-  background: #fbf4e8;
-  border-color: #eddcbf;
-  color: #966122;
+  border-left: 3px solid #f59e0b;
 }
 
 .composer-cloud-chip {
@@ -1110,13 +1105,13 @@ textarea.hcl-code-textarea {
 .composer-cloud-chip.gcp {
   background: #f3f7fe;
   border-color: #dce8fa;
-  color: #3867a8;
+  color: var(--accent-blue);
 }
 
 .composer-cloud-chip.aws {
   background: #fbf5ea;
   border-color: #eddcbf;
-  color: #966122;
+  color: #b45309;
 }
 
 .markdown-body h3 {

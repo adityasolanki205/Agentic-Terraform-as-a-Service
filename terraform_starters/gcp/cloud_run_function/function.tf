@@ -1,7 +1,7 @@
 # Google Cloud Run Function (2nd Gen) resource template with Python Hello World source.
-# Sourced at runtime to render resource blocks into artifacts/gcp/function.tf.
-resource "google_cloudfunctions2_function" "requested" {
-  name        = var.resource_config["function_name"]
+# Edit values if needed and click Plan to provision.
+resource "google_cloudfunctions2_function" "taas_starter_function" {
+  name        = "taas-starter-function"
   location    = var.location
   project     = var.project_id
   description = "Python Hello World Cloud Run Function managed by TaaS"
@@ -11,8 +11,8 @@ resource "google_cloudfunctions2_function" "requested" {
     entry_point = "hello_http"
     source {
       storage_source {
-        bucket = var.resource_config["source_bucket"]
-        object = var.resource_config["source_object"]
+        bucket = "terraform-implementation"
+        object = "taas/${var.project_id}/artifacts/gcp/functions/taas_starter_function-source.zip"
       }
     }
   }
@@ -23,4 +23,3 @@ resource "google_cloudfunctions2_function" "requested" {
     timeout_seconds    = 60
   }
 }
-

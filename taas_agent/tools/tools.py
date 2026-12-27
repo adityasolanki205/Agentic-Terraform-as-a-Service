@@ -682,6 +682,53 @@ def _ensure_function_source_zip(
     return target_bucket, target_object
 
 
+def _sanitize_tf_label(raw_name: str, fallback_prefix: str = "res") -> str:
+    """Return a valid Terraform HCL resource identifier matching [A-Za-z_][A-Za-z0-9_]*."""
+    tf_name = re.sub(r"[^A-Za-z0-9_]", "_", (raw_name or "").strip())
+    if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
+        tf_name = f"{fallback_prefix}_{tf_name}"
+    return tf_name
+
+
+def _render_starter_template(
+    starter_file: Path,
+    hcl_type: str,
+    tf_name: str,
+    legacy_pairs: list[tuple[str, str]],
+    attr_updates: dict[str, str] | None = None,
+) -> str:
+    """Render a starter .tf file into a concrete HCL resource block.
+
+    Supports both legacy placeholder templates (var.resource_config / {{...}})
+    and ready-to-plan concrete starter templates.
+    """
+    template = starter_file.read_text(encoding="utf-8")
+    template_lines = [ln for ln in template.splitlines() if not ln.startswith("#")]
+    rendered = "\n".join(template_lines).strip()
+    rendered = re.sub(
+        rf'(resource\s+"{re.escape(hcl_type)}"\s+)"[^"]+"',
+        rf'\1"{tf_name}"',
+        rendered,
+        count=1,
+    )
+    rendered = rendered.replace("{{tf_name}}", tf_name)
+    has_legacy = ("var.resource_config" in rendered) or ("{{" in rendered)
+    for src_tok, dst_val in legacy_pairs:
+        rendered = rendered.replace(src_tok, dst_val)
+    if attr_updates and not has_legacy:
+        for attr_key, attr_val in attr_updates.items():
+            pattern = rf'^(\s*{re.escape(attr_key)}\s*=\s*)[^\n]+$'
+            if re.search(pattern, rendered, re.MULTILINE):
+                rendered = re.sub(
+                    pattern,
+                    lambda m, v=attr_val: f"{m.group(1)}{v}",
+                    rendered,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
+    return rendered.strip()
+
+
 def _build_resource_hcl(
     resource_type: str,
     resource_name: str,
@@ -701,27 +748,30 @@ def _build_resource_hcl(
     _ensure_starters_synced_from_gcs(project_id=clean_project)
 
     if resource_type == "gcp.bigquery_dataset":
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", clean_name)
+        tf_name = _sanitize_tf_label(clean_name, "ds")
         tf_address = f"google_bigquery_dataset.{tf_name}"
 
-        # Load starter code from terraform_starters/gcp/bigquery_dataset/
         starter_file = _get_starter_file("gcp", "bigquery_dataset", "dataset.tf", project_id=clean_project)
         if not starter_file.is_file():
             starter_file = _get_starter_file("gcp", "bigquery_dataset", "bigquery_dataset.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["dataset_id"]', f'"{clean_name}"')
-                .replace("{{dataset_id}}", clean_name)
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .replace("var.location", f'"{clean_location}"')
-                .replace("{{location}}", clean_location)
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_bigquery_dataset",
+                tf_name,
+                [
+                    ('var.resource_config["dataset_id"]', f'"{clean_name}"'),
+                    ("{{dataset_id}}", clean_name),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                    ("var.location", f'"{clean_location}"'),
+                    ("{{location}}", clean_location),
+                ],
+                attr_updates={
+                    "dataset_id": f'"{clean_name}"',
+                    "project": f'"{clean_project}"',
+                    "location": f'"{clean_location}"',
+                },
             )
         else:
             rendered = f"""resource "google_bigquery_dataset" "{tf_name}" {{
@@ -735,8 +785,7 @@ def _build_resource_hcl(
 
     elif resource_type == "gcp.bigquery_table":
         dataset_id = str(config.get("dataset_id", "")).strip()
-        combined = f"{dataset_id}_{clean_name}"
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", combined)
+        tf_name = _sanitize_tf_label(f"{dataset_id}_{clean_name}", "tbl")
         tf_address = f"google_bigquery_table.{tf_name}"
 
         schema_val = config.get("schema")
@@ -751,28 +800,34 @@ def _build_resource_hcl(
                 schema_json_raw = f"<<EOF\n{schema_json}\nEOF"
                 schema_attr_fallback = f"\n  schema = <<EOF\n{schema_json}\nEOF\n"
 
-        # Load starter code from terraform_starters/gcp/bigquery_table/
         starter_file = _get_starter_file("gcp", "bigquery_table", "table.tf", project_id=clean_project)
         if not starter_file.is_file():
             starter_file = _get_starter_file("gcp", "bigquery_table", "bigquery_table.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["dataset_id"]', f'"{dataset_id}"')
-                .replace("{{dataset_id}}", dataset_id)
-                .replace('var.resource_config["table_id"]', f'"{clean_name}"')
-                .replace("{{table_id}}", clean_name)
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .replace('lookup(var.resource_config, "schema", null)', schema_json_raw if schema_json_raw else "null")
-                .replace("{{schema_attr}}", schema_attr_fallback)
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_bigquery_table",
+                tf_name,
+                [
+                    ('var.resource_config["dataset_id"]', f'"{dataset_id}"'),
+                    ("{{dataset_id}}", dataset_id),
+                    ('var.resource_config["table_id"]', f'"{clean_name}"'),
+                    ("{{table_id}}", clean_name),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                    ('lookup(var.resource_config, "schema", null)', schema_json_raw if schema_json_raw else "null"),
+                    ("{{schema_attr}}", schema_attr_fallback),
+                ],
+                attr_updates={
+                    "project": f'"{clean_project}"',
+                    "dataset_id": f'"{dataset_id}"',
+                    "table_id": f'"{clean_name}"',
+                },
             )
-            if not schema_json_raw:
+            if schema_json_raw:
+                if "schema" not in rendered and rendered.endswith("}"):
+                    rendered = rendered[:-1].rstrip() + f"\n\n  schema = {schema_json_raw}\n}}"
+            else:
                 rendered = "\n".join(
                     line for line in rendered.splitlines()
                     if not line.strip().startswith("schema = null")
@@ -790,9 +845,7 @@ def _build_resource_hcl(
 
     elif resource_type == "gcp.storage_bucket":
         bucket_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", bucket_name)
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"b_{tf_name}"
+        tf_name = _sanitize_tf_label(bucket_name, "b")
         tf_address = f"google_storage_bucket.{tf_name}"
 
         versioning_enabled = config.get("versioning", False)
@@ -802,21 +855,26 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("gcp", "storage_bucket", "bucket.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["bucket_name"]', f'"{bucket_name}"')
-                .replace("{{bucket_name}}", bucket_name)
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .replace("var.location", f'"{clean_location}"')
-                .replace("{{location}}", clean_location)
-                .replace('lookup(var.resource_config, "versioning", true)', versioning_str)
-                .replace('lookup(var.resource_config, "versioning", false)', versioning_str)
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_storage_bucket",
+                tf_name,
+                [
+                    ('var.resource_config["bucket_name"]', f'"{bucket_name}"'),
+                    ("{{bucket_name}}", bucket_name),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                    ("var.location", f'"{clean_location}"'),
+                    ("{{location}}", clean_location),
+                    ('lookup(var.resource_config, "versioning", true)', versioning_str),
+                    ('lookup(var.resource_config, "versioning", false)', versioning_str),
+                ],
+                attr_updates={
+                    "name": f'"{bucket_name}"',
+                    "project": f'"{clean_project}"',
+                    "location": f'"{clean_location}"',
+                    "enabled": versioning_str,
+                },
             )
         else:
             rendered = f"""resource "google_storage_bucket" "{tf_name}" {{
@@ -834,22 +892,25 @@ def _build_resource_hcl(
         return hcl, tf_name, tf_address
 
     elif resource_type == "gcp.pubsub_topic":
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", clean_name)
+        tf_name = _sanitize_tf_label(clean_name, "t")
         tf_address = f"google_pubsub_topic.{tf_name}"
 
         starter_file = _get_starter_file("gcp", "pubsub_topic", "topic.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["topic_name"]', f'"{clean_name}"')
-                .replace("{{topic_name}}", clean_name)
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_pubsub_topic",
+                tf_name,
+                [
+                    ('var.resource_config["topic_name"]', f'"{clean_name}"'),
+                    ("{{topic_name}}", clean_name),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                ],
+                attr_updates={
+                    "name": f'"{clean_name}"',
+                    "project": f'"{clean_project}"',
+                },
             )
         else:
             rendered = f"""resource "google_pubsub_topic" "{tf_name}" {{
@@ -866,7 +927,7 @@ def _build_resource_hcl(
         else:
             topic_ref = f"projects/{clean_project}/topics/{raw_topic}"
 
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", clean_name)
+        tf_name = _sanitize_tf_label(clean_name, "sub")
         tf_address = f"google_pubsub_subscription.{tf_name}"
 
         ack_seconds = config.get("ack_deadline_seconds", 20)
@@ -874,21 +935,27 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("gcp", "pubsub_subscription", "subscription.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["subscription_name"]', f'"{clean_name}"')
-                .replace("{{subscription_name}}", clean_name)
-                .replace('var.resource_config["topic"]', f'"{topic_ref}"')
-                .replace("{{topic}}", topic_ref)
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .replace('ack_deadline_seconds       = 20', f'ack_deadline_seconds       = {ack_seconds}')
-                .replace('message_retention_duration = "604800s"', f'message_retention_duration = "{retention}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_pubsub_subscription",
+                tf_name,
+                [
+                    ('var.resource_config["subscription_name"]', f'"{clean_name}"'),
+                    ("{{subscription_name}}", clean_name),
+                    ('var.resource_config["topic"]', f'"{topic_ref}"'),
+                    ("{{topic}}", topic_ref),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                    ("ack_deadline_seconds       = 20", f"ack_deadline_seconds       = {ack_seconds}"),
+                    ('message_retention_duration = "604800s"', f'message_retention_duration = "{retention}"'),
+                ],
+                attr_updates={
+                    "name": f'"{clean_name}"',
+                    "topic": f'"{topic_ref}"',
+                    "project": f'"{clean_project}"',
+                    "ack_deadline_seconds": str(ack_seconds),
+                    "message_retention_duration": f'"{retention}"',
+                },
             )
         else:
             rendered = f"""resource "google_pubsub_subscription" "{tf_name}" {{
@@ -904,7 +971,7 @@ def _build_resource_hcl(
 
     elif resource_type == "gcp.compute_instance":
         inst_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", inst_name)
+        tf_name = _sanitize_tf_label(inst_name, "vm")
         tf_address = f"google_compute_instance.{tf_name}"
 
         raw_zone = str(config.get("zone") or "").strip()
@@ -918,20 +985,25 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("gcp", "compute_instance", "compute.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["instance_name"]', f'"{inst_name}"')
-                .replace("{{instance_name}}", inst_name)
-                .replace('lookup(var.resource_config, "machine_type", "e2-micro")', f'"{machine_type}"')
-                .replace('lookup(var.resource_config, "zone", "${var.location}-a")', f'"{zone}"')
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("{{project_id}}", clean_project)
-                .replace("var.location", f'"{clean_location}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_compute_instance",
+                tf_name,
+                [
+                    ('var.resource_config["instance_name"]', f'"{inst_name}"'),
+                    ("{{instance_name}}", inst_name),
+                    ('lookup(var.resource_config, "machine_type", "e2-micro")', f'"{machine_type}"'),
+                    ('lookup(var.resource_config, "zone", "${var.location}-a")', f'"{zone}"'),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("{{project_id}}", clean_project),
+                    ("var.location", f'"{clean_location}"'),
+                ],
+                attr_updates={
+                    "name": f'"{inst_name}"',
+                    "machine_type": f'"{machine_type}"',
+                    "zone": f'"{zone}"',
+                    "project": f'"{clean_project}"',
+                },
             )
         else:
             rendered = f"""resource "google_compute_instance" "{tf_name}" {{
@@ -957,7 +1029,7 @@ def _build_resource_hcl(
 
     elif resource_type == "gcp.cloud_run_function":
         func_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", func_name)
+        tf_name = _sanitize_tf_label(func_name, "fn")
         tf_address = f"google_cloudfunctions2_function.{tf_name}"
 
         src_bucket, src_object = _ensure_function_source_zip(
@@ -971,20 +1043,28 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("gcp", "cloud_run_function", "function.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["function_name"]', f'"{func_name}"')
-                .replace('var.resource_config["source_bucket"]', f'"{src_bucket}"')
-                .replace('var.resource_config["source_object"]', f'"{src_object}"')
-                .replace('"python312"', f'"{runtime}"')
-                .replace('"hello_http"', f'"{entry_point}"')
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("var.location", f'"{clean_location}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_cloudfunctions2_function",
+                tf_name,
+                [
+                    ('var.resource_config["function_name"]', f'"{func_name}"'),
+                    ('var.resource_config["source_bucket"]', f'"{src_bucket}"'),
+                    ('var.resource_config["source_object"]', f'"{src_object}"'),
+                    ('"python312"', f'"{runtime}"'),
+                    ('"hello_http"', f'"{entry_point}"'),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("var.location", f'"{clean_location}"'),
+                ],
+                attr_updates={
+                    "name": f'"{func_name}"',
+                    "location": f'"{clean_location}"',
+                    "project": f'"{clean_project}"',
+                    "runtime": f'"{runtime}"',
+                    "entry_point": f'"{entry_point}"',
+                    "bucket": f'"{src_bucket}"',
+                    "object": f'"{src_object}"',
+                },
             )
         else:
             rendered = f"""resource "google_cloudfunctions2_function" "{tf_name}" {{
@@ -1015,7 +1095,7 @@ def _build_resource_hcl(
 
     elif resource_type == "gcp.cloud_sql_instance":
         sql_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", sql_name)
+        tf_name = _sanitize_tf_label(sql_name, "sql")
         tf_address = f"google_sql_database_instance.{tf_name}"
 
         db_version = str(config.get("database_version") or "POSTGRES_15").strip()
@@ -1023,18 +1103,24 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("gcp", "cloud_sql_instance", "sql.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["instance_name"]', f'"{sql_name}"')
-                .replace('lookup(var.resource_config, "database_version", "POSTGRES_15")', f'"{db_version}"')
-                .replace('lookup(var.resource_config, "tier", "db-f1-micro")', f'"{tier}"')
-                .replace("var.project_id", f'"{clean_project}"')
-                .replace("var.location", f'"{clean_location}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "google_sql_database_instance",
+                tf_name,
+                [
+                    ('var.resource_config["instance_name"]', f'"{sql_name}"'),
+                    ('lookup(var.resource_config, "database_version", "POSTGRES_15")', f'"{db_version}"'),
+                    ('lookup(var.resource_config, "tier", "db-f1-micro")', f'"{tier}"'),
+                    ("var.project_id", f'"{clean_project}"'),
+                    ("var.location", f'"{clean_location}"'),
+                ],
+                attr_updates={
+                    "name": f'"{sql_name}"',
+                    "project": f'"{clean_project}"',
+                    "region": f'"{clean_location}"',
+                    "database_version": f'"{db_version}"',
+                    "tier": f'"{tier}"',
+                },
             )
         else:
             rendered = f"""resource "google_sql_database_instance" "{tf_name}" {{
@@ -1057,9 +1143,7 @@ def _build_resource_hcl(
 
     elif resource_type == "aws.ec2_instance":
         inst_name = clean_name
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", inst_name.lower())
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"ec2_{tf_name}"
+        tf_name = _sanitize_tf_label(inst_name.lower(), "ec2")
         tf_address = f"aws_instance.{tf_name}"
 
         instance_type = str(config.get("instance_type") or "t3.micro").strip()
@@ -1067,15 +1151,21 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("aws", "ec2_instance", "ec2.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace("{{tf_name}}", tf_name)
-                .replace('var.resource_config["instance_name"]', f'"{inst_name}"')
-                .replace('lookup(var.resource_config, "instance_type", "t3.micro")', f'"{instance_type}"')
-                .strip()
+            ec2_updates = {
+                "instance_type": f'"{instance_type}"',
+                "Name": f'"{inst_name}"',
+            }
+            if custom_ami:
+                ec2_updates["ami"] = f'"{custom_ami}"'
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_instance",
+                tf_name,
+                [
+                    ('var.resource_config["instance_name"]', f'"{inst_name}"'),
+                    ('lookup(var.resource_config, "instance_type", "t3.micro")', f'"{instance_type}"'),
+                ],
+                attr_updates=ec2_updates,
             )
             if custom_ami:
                 rendered = rendered.replace("data.aws_ami.al2023.id", f'"{custom_ami}"')
@@ -1096,22 +1186,25 @@ def _build_resource_hcl(
 
     elif resource_type == "aws.s3_bucket":
         bucket_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", bucket_name)
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"s3_{tf_name}"
+        tf_name = _sanitize_tf_label(bucket_name, "s3")
         tf_address = f"aws_s3_bucket.{tf_name}"
         force_destroy = bool(config.get("force_destroy", False))
 
         starter_file = _get_starter_file("aws", "s3_bucket", "s3.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace('var.resource_config["bucket_name"]', f'"{bucket_name}"')
-                .replace("force_destroy = false", f"force_destroy = {str(force_destroy).lower()}")
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_s3_bucket",
+                tf_name,
+                [
+                    ('var.resource_config["bucket_name"]', f'"{bucket_name}"'),
+                    ("force_destroy = false", f"force_destroy = {str(force_destroy).lower()}"),
+                ],
+                attr_updates={
+                    "bucket": f'"{bucket_name}"',
+                    "force_destroy": str(force_destroy).lower(),
+                    "Name": f'"{bucket_name}"',
+                },
             )
         else:
             rendered = f"""resource "aws_s3_bucket" "{tf_name}" {{
@@ -1128,22 +1221,24 @@ def _build_resource_hcl(
 
     elif resource_type == "aws.glue_database":
         db_name = clean_name.lower()
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", db_name)
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"db_{tf_name}"
+        tf_name = _sanitize_tf_label(db_name, "db")
         tf_address = f"aws_glue_catalog_database.{tf_name}"
         desc = str(config.get("description") or "AWS Glue Catalog database managed by TaaS").strip()
 
         starter_file = _get_starter_file("aws", "glue_database", "glue_database.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace('var.resource_config["database_name"]', f'"{db_name}"')
-                .replace("AWS Glue Catalog database managed by TaaS", desc)
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_glue_catalog_database",
+                tf_name,
+                [
+                    ('var.resource_config["database_name"]', f'"{db_name}"'),
+                    ("AWS Glue Catalog database managed by TaaS", desc),
+                ],
+                attr_updates={
+                    "name": f'"{db_name}"',
+                    "description": f'"{desc}"',
+                },
             )
         else:
             rendered = f"""resource "aws_glue_catalog_database" "{tf_name}" {{
@@ -1157,9 +1252,7 @@ def _build_resource_hcl(
         db_name = str(config.get("database_name") or config.get("dataset_id") or "").strip().lower()
         tbl_name = clean_name.lower()
         combined = f"{db_name}_{tbl_name}" if db_name else tbl_name
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", combined)
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"tbl_{tf_name}"
+        tf_name = _sanitize_tf_label(combined, "tbl")
         tf_address = f"aws_glue_catalog_table.{tf_name}"
 
         raw_cols = config.get("columns") if config.get("columns") is not None else config.get("schema")
@@ -1187,14 +1280,18 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("aws", "glue_table", "glue_table.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace('var.resource_config["table_name"]', f'"{tbl_name}"')
-                .replace('var.resource_config["database_name"]', f'"{db_name}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_glue_catalog_table",
+                tf_name,
+                [
+                    ('var.resource_config["table_name"]', f'"{tbl_name}"'),
+                    ('var.resource_config["database_name"]', f'"{db_name}"'),
+                ],
+                attr_updates={
+                    "name": f'"{tbl_name}"',
+                    "database_name": f'"{db_name}"',
+                },
             )
             if sd_block and "storage_descriptor" not in rendered and rendered.endswith("}"):
                 rendered = rendered[:-1].rstrip() + f"{sd_block}\n}}"
@@ -1209,20 +1306,20 @@ def _build_resource_hcl(
 
     elif resource_type == "aws.sns_topic":
         topic_name = clean_name
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", topic_name.lower())
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"sns_{tf_name}"
+        tf_name = _sanitize_tf_label(topic_name.lower(), "sns")
         tf_address = f"aws_sns_topic.{tf_name}"
 
         starter_file = _get_starter_file("aws", "sns_topic", "sns.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace('var.resource_config["topic_name"]', f'"{topic_name}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_sns_topic",
+                tf_name,
+                [('var.resource_config["topic_name"]', f'"{topic_name}"')],
+                attr_updates={
+                    "name": f'"{topic_name}"',
+                    "Name": f'"{topic_name}"',
+                },
             )
         else:
             rendered = f"""resource "aws_sns_topic" "{tf_name}" {{
@@ -1238,9 +1335,7 @@ def _build_resource_hcl(
 
     elif resource_type == "aws.sns_subscription":
         sub_name = clean_name
-        tf_name = re.sub(r"[^A-Za-z0-9_]", "_", sub_name.lower())
-        if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-            tf_name = f"snssub_{tf_name}"
+        tf_name = _sanitize_tf_label(sub_name.lower(), "snssub")
         tf_address = f"aws_sns_topic_subscription.{tf_name}"
 
         raw_topic = str(config.get("topic_arn") or config.get("topic") or config.get("topic_name") or "").strip()
@@ -1251,15 +1346,20 @@ def _build_resource_hcl(
 
         starter_file = _get_starter_file("aws", "sns_subscription", "sns_subscription.tf", project_id=clean_project)
         if starter_file.is_file():
-            template = starter_file.read_text(encoding="utf-8")
-            template_lines = [l for l in template.splitlines() if not l.startswith("#")]
-            template = "\n".join(template_lines).strip()
-            rendered = (
-                template.replace('"requested"', f'"{tf_name}"')
-                .replace('var.resource_config["topic_arn"]', topic_hcl_val)
-                .replace('var.resource_config["protocol"]', f'"{protocol}"')
-                .replace('var.resource_config["endpoint"]', f'"{endpoint}"')
-                .strip()
+            rendered = _render_starter_template(
+                starter_file,
+                "aws_sns_topic_subscription",
+                tf_name,
+                [
+                    ('var.resource_config["topic_arn"]', topic_hcl_val),
+                    ('var.resource_config["protocol"]', f'"{protocol}"'),
+                    ('var.resource_config["endpoint"]', f'"{endpoint}"'),
+                ],
+                attr_updates={
+                    "topic_arn": topic_hcl_val,
+                    "protocol": f'"{protocol}"',
+                    "endpoint": f'"{endpoint}"',
+                },
             )
         else:
             rendered = f"""resource "aws_sns_topic_subscription" "{tf_name}" {{
@@ -5321,138 +5421,159 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
     }
 
 
+_EDITOR_FILE_SPECS: dict[str, tuple[str, str, str, object]] = {
+    "bucket.tf": ("google_storage_bucket", "b", "name", lambda pid, _loc: f"taas-starter-bucket-{pid}"),
+    "dataset.tf": ("google_bigquery_dataset", "ds", "dataset_id", lambda _pid, _loc: "taas_starter_dataset"),
+    "table.tf": ("google_bigquery_table", "tbl", "table_id", lambda _pid, _loc: "taas_starter_table"),
+    "topic.tf": ("google_pubsub_topic", "t", "name", lambda _pid, _loc: "taas-starter-topic"),
+    "subscription.tf": ("google_pubsub_subscription", "sub", "name", lambda _pid, _loc: "taas-starter-sub"),
+    "compute.tf": ("google_compute_instance", "vm", "name", lambda _pid, _loc: "taas-starter-vm"),
+    "function.tf": ("google_cloudfunctions2_function", "fn", "name", lambda _pid, _loc: "taas-starter-function"),
+    "sql.tf": ("google_sql_database_instance", "sql", "name", lambda _pid, _loc: "taas-starter-sql"),
+    "ec2.tf": ("aws_instance", "ec2", "Name", lambda _pid, _loc: "taas-starter-ec2"),
+    "s3.tf": ("aws_s3_bucket", "s3", "bucket", lambda pid, _loc: f"taas-starter-s3-{pid}"),
+    "glue_database.tf": ("aws_glue_catalog_database", "db", "name", lambda _pid, _loc: "taas_starter_glue_db"),
+    "glue_table.tf": ("aws_glue_catalog_table", "tbl", "name", lambda _pid, _loc: "taas_starter_glue_table"),
+    "sns.tf": ("aws_sns_topic", "sns", "name", lambda _pid, _loc: "taas-starter-sns-topic"),
+    "sns_subscription.tf": ("aws_sns_topic_subscription", "snssub", "endpoint", lambda _pid, _loc: "user@example.com"),
+}
+
+
 def _resolve_editor_starter_placeholders(
     clean_name: str,
     hcl_text: str,
     project_id: str,
     location: str,
 ) -> str:
-    """Resolve starter template placeholders when saving directly from the Pre-Plan Code editor."""
+    """Resolve starter placeholders and sanitize resource labels when saving or planning directly."""
     updated = hcl_text
-    if clean_name == "function.tf":
-        name_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if name_match and "var.resource_config" not in name_match.group(1):
-            func_name = name_match.group(1).strip().lower()
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", func_name)
-            updated = re.sub(
-                r'(resource\s+"google_cloudfunctions2_function"\s+)"requested"',
-                rf'\1"{tf_name}"',
-                updated,
-                count=1,
-            )
-            res_match = re.search(
-                r'^\s*resource\s+"google_cloudfunctions2_function"\s+"([A-Za-z0-9_]+)"',
-                updated,
-                re.MULTILINE,
-            )
-            if res_match:
-                tf_name = res_match.group(1)
-            if (
-                'var.resource_config["source_bucket"]' in updated
-                or 'var.resource_config["source_object"]' in updated
-            ):
-                src_bucket, src_object = _ensure_function_source_zip(
-                    project_id=project_id,
-                    tf_name=tf_name,
-                )
-                updated = updated.replace('var.resource_config["source_bucket"]', f'"{src_bucket}"')
-                updated = updated.replace('var.resource_config["source_object"]', f'"{src_object}"')
+    spec = _EDITOR_FILE_SPECS.get(clean_name)
+    if not spec:
+        return updated
+
+    hcl_type, prefix, primary_attr, default_fn = spec
+    hdr_match = re.search(
+        rf'^(\s*resource\s+"{re.escape(hcl_type)}"\s+)"([A-Za-z0-9_-]+)"',
+        updated,
+        re.MULTILINE,
+    )
+    raw_label = hdr_match.group(2) if hdr_match else ""
+
+    name_match = re.search(
+        rf'^\s*{re.escape(primary_attr)}\s*=\s*"([^"]+)"',
+        updated,
+        re.MULTILINE,
+    )
+    attr_val = name_match.group(1).strip() if name_match else ""
+    attr_is_concrete = bool(attr_val and "var.resource_config" not in attr_val and "{{" not in attr_val)
+
+    if attr_is_concrete:
+        cloud_name = attr_val
+    elif raw_label and raw_label != "requested":
+        cloud_name = raw_label
+    else:
+        cloud_name = default_fn(project_id, location)
+
+    if clean_name == "sns_subscription.tf" and "@" in cloud_name:
+        t_match_early = re.search(r'^\s*topic_arn\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        topic_tail = (
+            t_match_early.group(1).rsplit(":", 1)[-1]
+            if t_match_early and "var.resource_config" not in t_match_early.group(1)
+            else "sub"
+        )
+        default_tf_base = f"snssub_{topic_tail}_{cloud_name.split('@')[0]}".lower()
+    else:
+        default_tf_base = (raw_label if (raw_label and raw_label != "requested") else cloud_name).lower()
+
+    tf_name = _sanitize_tf_label(default_tf_base, prefix)
+    if hdr_match and (raw_label == "requested" or raw_label != tf_name):
+        updated = re.sub(
+            rf'^(\s*resource\s+"{re.escape(hcl_type)}"\s+)"[A-Za-z0-9_-]+"',
+            rf'\1"{tf_name}"',
+            updated,
+            count=1,
+            flags=re.MULTILINE,
+        )
+
+    # Resolve primary attribute placeholders using concrete cloud_name
+    for key in (
+        "bucket_name",
+        "dataset_id",
+        "table_id",
+        "topic_name",
+        "subscription_name",
+        "instance_name",
+        "function_name",
+        "database_name",
+        "table_name",
+        "endpoint",
+    ):
+        if clean_name == "table.tf" and key == "dataset_id":
+            continue
+        if clean_name == "glue_table.tf" and key == "database_name":
+            continue
+        updated = updated.replace(f'var.resource_config["{key}"]', f'"{cloud_name}"')
+
+    # Resource-specific starter attributes and side effects
+    if clean_name == "table.tf":
+        updated = updated.replace('var.resource_config["dataset_id"]', '"taas_starter_dataset"')
+        updated = updated.replace('lookup(var.resource_config, "schema", null)', "null")
+        updated = "\n".join(ln for ln in updated.splitlines() if ln.strip() != "schema = null")
+    elif clean_name == "subscription.tf":
+        updated = updated.replace(
+            'var.resource_config["topic"]',
+            f'"projects/${{var.project_id}}/topics/taas-starter-topic"',
+        )
     elif clean_name == "compute.tf":
-        name_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if name_match and "var.resource_config" not in name_match.group(1):
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", name_match.group(1).strip().lower())
-            updated = re.sub(
-                r'(resource\s+"google_compute_instance"\s+)"requested"',
-                rf'\1"{tf_name}"',
-                updated,
-                count=1,
-            )
-            zone = location if len(location.split("-")) >= 3 else f"{location}-a"
-            updated = updated.replace('lookup(var.resource_config, "machine_type", "e2-micro")', '"e2-micro"')
-            updated = updated.replace('lookup(var.resource_config, "zone", "${var.location}-a")', f'"{zone}"')
-    elif clean_name == "sql.tf":
-        name_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if name_match and "var.resource_config" not in name_match.group(1):
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", name_match.group(1).strip().lower())
-            updated = re.sub(
-                r'(resource\s+"google_sql_database_instance"\s+)"requested"',
-                rf'\1"{tf_name}"',
-                updated,
-                count=1,
-            )
-            updated = updated.replace('lookup(var.resource_config, "database_version", "POSTGRES_15")', '"POSTGRES_15"')
-            updated = updated.replace('lookup(var.resource_config, "tier", "db-f1-micro")', '"db-f1-micro"')
-    elif clean_name == "ec2.tf":
-        name_match = re.search(r'^\s*Name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if name_match and "var.resource_config" not in name_match.group(1):
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", name_match.group(1).strip().lower())
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"ec2_{tf_name}"
-            updated = re.sub(
-                r'(resource\s+"aws_instance"\s+)"requested"',
-                rf'\1"{tf_name}"',
-                updated,
-                count=1,
-            )
-            updated = updated.replace('lookup(var.resource_config, "instance_type", "t3.micro")', '"t3.micro"')
-    elif clean_name == "s3.tf":
-        b_match = re.search(r'^\s*bucket\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if b_match and "var.resource_config" not in b_match.group(1):
-            b_name = b_match.group(1).strip().lower()
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", b_name)
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"s3_{tf_name}"
-            updated = re.sub(r'(resource\s+"aws_s3_bucket"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
-            updated = updated.replace('var.resource_config["bucket_name"]', f'"{b_name}"')
-    elif clean_name == "glue_database.tf":
-        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if n_match and "var.resource_config" not in n_match.group(1):
-            db_name = n_match.group(1).strip().lower()
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", db_name)
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"db_{tf_name}"
-            updated = re.sub(
-                r'(resource\s+"aws_glue_catalog_database"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1
-            )
+        zone = location if len(location.split("-")) >= 3 else f"{location}-a"
+        updated = updated.replace('lookup(var.resource_config, "zone", "${var.location}-a")', f'"{zone}"')
+    elif clean_name == "function.tf":
+        src_bucket, src_object = _ensure_function_source_zip(project_id=project_id, tf_name=tf_name)
+        updated = updated.replace('var.resource_config["source_bucket"]', f'"{src_bucket}"')
+        updated = updated.replace('var.resource_config["source_object"]', f'"{src_object}"')
+        updated = updated.replace("taas_starter_function-source.zip", f"{tf_name}-source.zip")
     elif clean_name == "glue_table.tf":
-        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        d_match = re.search(r'^\s*database_name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if n_match and d_match and "var.resource_config" not in n_match.group(1) and "var.resource_config" not in d_match.group(1):
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"{d_match.group(1).strip()}_{n_match.group(1).strip()}".lower())
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"tbl_{tf_name}"
-            updated = re.sub(
-                r'(resource\s+"aws_glue_catalog_table"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1
-            )
-    elif clean_name == "sns.tf":
-        n_match = re.search(r'^\s*name\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if n_match and "var.resource_config" not in n_match.group(1):
-            t_name = n_match.group(1).strip()
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", t_name.lower())
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"sns_{tf_name}"
-            updated = re.sub(r'(resource\s+"aws_sns_topic"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
-            updated = updated.replace('var.resource_config["topic_name"]', f'"{t_name}"')
+        updated = updated.replace('var.resource_config["database_name"]', '"taas_starter_glue_db"')
     elif clean_name == "sns_subscription.tf":
-        ep_match = re.search(r'^\s*endpoint\s*=\s*"([^"]+)"', updated, re.MULTILINE)
         pr_match = re.search(r'^\s*protocol\s*=\s*"([^"]+)"', updated, re.MULTILINE)
+        pr_val = (
+            pr_match.group(1).strip().lower()
+            if pr_match and "var.resource_config" not in pr_match.group(1)
+            else ""
+        ) or _infer_sns_protocol("", cloud_name)
+        updated = updated.replace('var.resource_config["protocol"]', f'"{pr_val}"')
+        updated = updated.replace(
+            'var.resource_config["topic_arn"]',
+            f'"arn:aws:sns:{_normalize_aws_region(location)}:747332453122:taas-starter-sns-topic"',
+        )
         t_match = re.search(r'^\s*topic_arn\s*=\s*"([^"]+)"', updated, re.MULTILINE)
-        if ep_match and "var.resource_config" not in ep_match.group(1):
-            ep_val = ep_match.group(1).strip()
-            pr_val = (pr_match.group(1).strip().lower() if pr_match and "var.resource_config" not in pr_match.group(1) else "") or _infer_sns_protocol("", ep_val)
-            topic_tail = t_match.group(1).rsplit(":", 1)[-1] if t_match else "sub"
-            tf_name = re.sub(r"[^A-Za-z0-9_]", "_", f"snssub_{topic_tail}_{ep_val.split('@')[0]}".lower())
-            if not tf_name or not re.match(r"[A-Za-z_]", tf_name[0]):
-                tf_name = f"snssub_{tf_name}"
-            updated = re.sub(r'(resource\s+"aws_sns_topic_subscription"\s+)"requested"', rf'\1"{tf_name}"', updated, count=1)
-            updated = updated.replace('var.resource_config["protocol"]', f'"{pr_val}"')
-            updated = updated.replace('var.resource_config["endpoint"]', f'"{ep_val}"')
-        if t_match and "var.resource_config" not in t_match.group(1) and not _SNS_TOPIC_ARN_RE.fullmatch(t_match.group(1).strip()):
+        if t_match and not _SNS_TOPIC_ARN_RE.fullmatch(t_match.group(1).strip()):
             resolved_arn, is_hcl_ref = _resolve_sns_topic_arn(t_match.group(1).strip(), location)
             if is_hcl_ref:
-                updated = re.sub(r'(^\s*topic_arn\s*=\s*)"[^"]+"', rf'\1{resolved_arn}', updated, count=1, flags=re.MULTILINE)
+                updated = re.sub(
+                    r'(^\s*topic_arn\s*=\s*)"[^"]+"',
+                    rf"\1{resolved_arn}",
+                    updated,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
             elif _SNS_TOPIC_ARN_RE.fullmatch(resolved_arn):
-                updated = re.sub(r'(^\s*topic_arn\s*=\s*)"[^"]+"', rf'\1"{resolved_arn}"', updated, count=1, flags=re.MULTILINE)
+                updated = re.sub(
+                    r'(^\s*topic_arn\s*=\s*)"[^"]+"',
+                    rf'\1"{resolved_arn}"',
+                    updated,
+                    count=1,
+                    flags=re.MULTILINE,
+                )
+
+    # Resolve any lookup(var.resource_config, "key", default) to its default value
+    updated = re.sub(
+        r'lookup\(\s*var\.resource_config\s*,\s*"[^"]+"\s*,\s*([^)]+?)\s*\)',
+        r"\1",
+        updated,
+    )
+    # Catch-all for any remaining var.resource_config["..."]
+    updated = re.sub(r'var\.resource_config\["[^"]+"\]', f'"{cloud_name}"', updated)
     return updated
 
 

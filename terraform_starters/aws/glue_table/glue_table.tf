@@ -1,7 +1,7 @@
 # AWS Glue Data Catalog Table resource template.
-# Sourced at runtime to render resource blocks into artifacts/aws/glue_table.tf.
-resource "aws_glue_catalog_table" "requested" {
-  name          = var.resource_config["table_name"]
-  database_name = var.resource_config["database_name"]
+# Edit values if needed and click Plan to provision.
+resource "aws_glue_catalog_table" "taas_starter_glue_table" {
+  name          = "taas_starter_glue_table"
+  database_name = "taas_starter_glue_db"
   table_type    = "EXTERNAL_TABLE"
 }
