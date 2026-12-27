@@ -1918,7 +1918,7 @@ export default function StudioApp() {
       const savedOk = await handleSaveArtifactCode()
       if (!savedOk) return
     }
-    setCodeEditMode(false)
+    setIsEditingCode(false)
     setRunningPlanOrApply(true)
     const planProv = selectedCloud
     updateActiveSessionMessages((prev) => [
