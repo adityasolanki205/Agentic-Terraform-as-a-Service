@@ -1,0 +1,17 @@
+.git/
+.gitignore
+.env
+venv/
+.venv/
+taas-env/
+__pycache__/
+*.py[cod]
+node_modules/
+frontend/
+artifacts/
+.taas/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform/
+*.log

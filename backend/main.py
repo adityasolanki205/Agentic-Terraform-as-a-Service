@@ -41,18 +41,25 @@ from taas_agent.tools.tools import (
     GCP_ARTIFACTS_DIR,
     REQUESTS_DIR,
     SUPPORTED_RESOURCES,
+    _STARTERS_LAST_ERROR,
     _artifacts_dir_for_provider,
     _dedupe_hcl_blocks,
+    _ensure_starters_synced_from_gcs,
+    _find_records,
     _normalize_aws_region,
     _now,
+    _pull_artifacts_from_gcs,
     _resolve_editor_starter_placeholders,
+    _resolve_gcs_storage_context,
     _save_record,
+    _starters_gcs_prefix,
     apply_resource,
     generate_resource_files,
     get_request_status,
     list_taas_resources,
     lookup_terraform_docs,
     plan_deactivate_resource,
+    plan_deactivate_resources_batch,
     plan_recreate_resource,
     plan_resource,
     read_artifact_code,
@@ -126,6 +133,12 @@ class ResourceLifecycleRequest(BaseModel):
     provider: Optional[str] = None
 
 
+class BatchDeactivateRequest(BaseModel):
+    items: list[ResourceLifecycleRequest]
+    project_id: Optional[str] = None
+    provider: Optional[str] = None
+
+
 class DocLookupRequest(BaseModel):
     resource_type: str
     query: Optional[str] = None
@@ -136,15 +149,32 @@ class DocLookupRequest(BaseModel):
 # ==============================================================================
 
 
+@app.on_event("startup")
+def seed_gcs_starters_on_startup():
+    """Ensure client terraform_starters/ exist in GCS immediately when the backend starts."""
+    try:
+        _ensure_starters_synced_from_gcs()
+    except Exception as exc:
+        print(f"[TaaS][Startup Warn] Could not sync starters from GCS: {exc}")
+
+
 @app.get("/api/health")
 def health_check():
-    return {
+    _, bucket_name, clean_project = _resolve_gcs_storage_context()
+    prefix = _starters_gcs_prefix(clean_project)
+    payload = {
         "status": "ok",
         "services": [
             "Terraform-as-a-Service (Multi-Cloud Infrastructure Studio)",
             "Agentic DataOps (ServiceNow Incident Analytics)",
         ],
+        "project_id": clean_project,
+        "state_bucket": bucket_name,
+        "starters_gcs_uri": f"gs://{bucket_name}/{prefix}" if bucket_name else None,
     }
+    if clean_project in _STARTERS_LAST_ERROR:
+        payload["starters_sync_error"] = _STARTERS_LAST_ERROR[clean_project]
+    return payload
 
 
 # ==============================================================================
@@ -206,7 +236,7 @@ WORKFLOW:
    - When asked to modify code via chat, call `update_artifact_code`.
    - When `plan_resource(request_id)` is called later by itself, state that the plan is ready, show the concise plan summary block once, and instruct the user to use the **Approval Gate (`apply` / `dont apply`)** below.
 2. DELETE / DEACTIVATE:
-   - Call `plan_deactivate_resource` to comment out (`#`) the resource block in `artifacts/gcp/` and generate a destroy plan. State that the deactivation plan is ready and show the concise plan summary block only once.
+   - Call `plan_deactivate_resource` to comment out (`#`) the resource block in `artifacts/<provider>/` and generate a destroy plan, or `plan_deactivate_resources_batch` to deactivate multiple resources in a single plan. State that the deactivation plan is ready and show the concise plan summary block only once.
 3. RECREATE:
    - Call `plan_recreate_resource` to uncomment the resource block and generate a creation plan.
 4. LIST / STATUS & CLOUD CONTEXT:
@@ -223,6 +253,7 @@ TAAS_SAFE_CHAT_TOOLS = [
     lookup_terraform_docs,
     plan_resource,
     plan_deactivate_resource,
+    plan_deactivate_resources_batch,
     plan_recreate_resource,
     get_request_status,
     list_taas_resources,
@@ -232,22 +263,10 @@ _TAAS_SESSIONS: dict[str, object] = {}
 
 
 def _get_latest_request_info() -> dict:
-    """Inspect `.taas/requests` for the most recently updated request record."""
-    import json
-
-    if not REQUESTS_DIR.exists():
-        return {}   
-    records = []
-    for item in REQUESTS_DIR.iterdir():
-        rec_file = item / "request.json"
-        if rec_file.is_file():
-            try:
-                records.append(json.loads(rec_file.read_text(encoding="utf-8")))
-            except Exception:
-                continue
+    """Inspect `.taas/requests` (restoring from GCS if needed) for the most recently updated request record."""
+    records = _find_records()
     if not records:
         return {}
-    records.sort(key=lambda r: r.get("updated_at", ""), reverse=True)
     latest = records[0]
     primary_tf = Path(latest.get("primary_tf_file", "")).name if latest.get("primary_tf_file") else None
     latest_rtype = latest.get("resource_type") or ""
@@ -261,20 +280,31 @@ def _get_latest_request_info() -> dict:
             if latest_provider == "aws"
             else latest.get("project_id")
         )
+        if latest.get("is_batch"):
+            batch_names = [it.get("resource_name", "") for it in (latest.get("batch_items") or []) if it.get("resource_name")]
+            names_preview = ", ".join(batch_names[:4]) + ("..." if len(batch_names) > 4 else "")
+            summary_line = (
+                f"DEACTIVATE {len(latest.get('batch_items') or [])} {latest_provider.upper()} resources "
+                f"({names_preview}) in {scope_label}"
+            )
+        else:
+            summary_line = (
+                f"{latest.get('action', 'CREATE')} {latest.get('resource_type')} "
+                f"'{latest.get('resource_name')}' in {scope_label}"
+            )
         pending_plan = {
             "plan_id": latest["request_id"],
             "request_id": latest["request_id"],
             "plan_sha256": latest.get("plan_sha256", ""),
             "status": "AWAITING_APPROVAL",
             "action": latest.get("action", "CREATE"),
+            "is_batch": bool(latest.get("is_batch")),
+            "batch_count": len(latest.get("batch_items") or []),
             "resource_type": latest.get("resource_type"),
             "resource_name": latest.get("resource_name"),
             "project_id": latest.get("project_id"),
             "provider": latest_provider,
-            "plan_summary": (
-                f"{latest.get('action', 'CREATE')} {latest.get('resource_type')} "
-                f"'{latest.get('resource_name')}' in {scope_label}"
-            ),
+            "plan_summary": summary_line,
             "plan_output": (latest.get("plan_summary") or "")[:15000],
         }
     return {
@@ -357,6 +387,7 @@ def _ensure_request_record_for_file(
         )
 
     prov = SUPPORTED_RESOURCES.get(rtype, {}).get("provider", _infer_provider(file_name=target_file, explicit=provider))
+    _pull_artifacts_from_gcs(prov)
     artifacts_dir = _artifacts_dir_for_provider(prov)
     tf_path = artifacts_dir / target_file
     if not tf_path.is_file():
@@ -1030,6 +1061,41 @@ def trigger_deactivate(req: ResourceLifecycleRequest):
         resource_name=req.resource_name,
         resource_type=rtype,
         dataset_id=req.dataset_id,
+    )
+    artifacts_data = read_artifact_code(provider=prov)
+    req_info = _get_latest_request_info()
+    return {
+        **res,
+        "provider": prov,
+        "files": artifacts_data.get("file_details", {}),
+        **req_info,
+    }
+
+
+@app.post("/api/taas/resources/deactivate-batch")
+@app.post("/api/taas/deactivate-batch")
+def trigger_deactivate_batch(req: BatchDeactivateRequest):
+    default_project = req.project_id or os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808")
+    first_item = req.items[0] if req.items else None
+    prov = _infer_provider(
+        resource_type=first_item.resource_type if first_item else None,
+        resource_category=first_item.resource_category if first_item else None,
+        explicit=req.provider or (first_item.provider if first_item else None),
+    )
+    payload_items = [
+        {
+            "project_id": item.project_id or default_project,
+            "resource_name": item.resource_name,
+            "resource_type": item.resource_type,
+            "resource_category": item.resource_category,
+            "dataset_id": item.dataset_id,
+        }
+        for item in req.items
+    ]
+    res = plan_deactivate_resources_batch(
+        items=payload_items,
+        project_id=default_project,
+        provider=prov,
     )
     artifacts_data = read_artifact_code(provider=prov)
     req_info = _get_latest_request_info()

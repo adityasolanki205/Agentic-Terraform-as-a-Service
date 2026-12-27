@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 COMMON_STARTER_DIR = PROJECT_ROOT / "terraform_starters" / "gcp" / "common"
 AWS_COMMON_STARTER_DIR = PROJECT_ROOT / "terraform_starters" / "aws" / "common"
 STARTERS_DIR = PROJECT_ROOT / "terraform_starters"
+STARTERS_CACHE_DIR = PROJECT_ROOT / ".taas" / "starters_cache"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 REQUESTS_DIR = PROJECT_ROOT / ".taas" / "requests"
 
@@ -270,6 +272,235 @@ def _normalize_resource_type(resource_type: str) -> str:
     return cleaned
 
 
+_PULLED_ARTIFACT_PROVIDERS: set[str] = set()
+_PULLED_REQUESTS_ONCE: bool = False
+_ARTIFACT_SYNC_EXTENSIONS = {".tf", ".tfvars", ".py"}
+_STARTER_SYNC_EXTENSIONS = {".tf", ".py", ".txt"}
+_STARTERS_CACHE_TTL_SECONDS = 30
+_STARTERS_LAST_SYNC: dict[str, float] = {}
+_STARTERS_LAST_ERROR: dict[str, str] = {}
+
+
+def _starters_gcs_prefix(clean_project: str) -> str:
+    """Return client/project-scoped GCS prefix for starter templates."""
+    custom = os.getenv("TAAS_STARTERS_PREFIX", "").strip().strip("/")
+    if custom:
+        return f"{custom}/"
+    return f"taas/{clean_project}/terraform_starters/"
+
+
+def _ensure_starters_synced_from_gcs(
+    project_id: str | None = None,
+    force: bool = False,
+) -> Path:
+    """Ensure client starter templates in gs://<bucket>/taas/<project>/terraform_starters/ are seeded and cached locally.
+
+    - If GCS has no starter templates yet for this client project, seeds them from the bundled
+      `terraform_starters/` directory so each client gets an independent editable copy in GCS.
+    - If GCS already contains starter templates for this client project, downloads them into
+      `.taas/starters_cache/<project_id>/` (refreshed every 30s or immediately when `force=True`).
+    - Falls back to bundled `STARTERS_DIR` if GCS is not configured or unreachable.
+    """
+    client, bucket_name, clean_project = _resolve_gcs_storage_context(project_id)
+    if client is None or not bucket_name:
+        return STARTERS_DIR
+
+    cache_dir = STARTERS_CACHE_DIR / clean_project
+    now_ts = time.monotonic()
+    last_sync = _STARTERS_LAST_SYNC.get(clean_project, 0.0)
+    if (
+        not force
+        and cache_dir.is_dir()
+        and any(cache_dir.rglob("*.tf"))
+        and (now_ts - last_sync) < _STARTERS_CACHE_TTL_SECONDS
+    ):
+        return cache_dir
+
+    prefix = _starters_gcs_prefix(clean_project)
+    try:
+        bucket = client.bucket(bucket_name)
+        blobs = [
+            b
+            for b in client.list_blobs(bucket_name, prefix=prefix)
+            if not b.name.endswith("/")
+        ]
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        if not blobs and STARTERS_DIR.is_dir():
+            for src_path in sorted(STARTERS_DIR.rglob("*")):
+                if not src_path.is_file() or src_path.suffix not in _STARTER_SYNC_EXTENSIONS:
+                    continue
+                rel = src_path.relative_to(STARTERS_DIR).as_posix()
+                bucket.blob(f"{prefix}{rel}").upload_from_filename(str(src_path))
+                dest = cache_dir / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_path, dest)
+            print(
+                f"[TaaS] Seeded client starter templates to gs://{bucket_name}/{prefix}"
+            )
+        elif blobs:
+            for blob in blobs:
+                rel = blob.name[len(prefix) :].lstrip("/")
+                if not rel or ".." in Path(rel).parts:
+                    continue
+                dest = cache_dir / rel
+                if dest.suffix not in _STARTER_SYNC_EXTENSIONS:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                blob.download_to_filename(str(dest))
+
+        _STARTERS_LAST_SYNC[clean_project] = time.monotonic()
+        _STARTERS_LAST_ERROR.pop(clean_project, None)
+        if any(cache_dir.rglob("*.tf")):
+            return cache_dir
+    except Exception as exc:
+        _STARTERS_LAST_ERROR[clean_project] = str(exc)
+        print(f"[TaaS][GCS Starters Warn] Using bundled starters fallback: {exc}")
+        if cache_dir.is_dir() and any(cache_dir.rglob("*.tf")):
+            return cache_dir
+
+    return STARTERS_DIR
+
+
+def _get_starter_file(*parts: str, project_id: str | None = None) -> Path:
+    """Resolve a starter template path from GCS-synced client starters, falling back to bundled starters."""
+    starters_root = _ensure_starters_synced_from_gcs(project_id=project_id)
+    cand = starters_root.joinpath(*parts)
+    if cand.is_file():
+        return cand
+    return STARTERS_DIR.joinpath(*parts)
+
+
+def _resolve_gcs_storage_context(project_id: str | None = None) -> tuple[object | None, str, str]:
+    """Return (storage.Client | None, bucket_name, clean_project) for GCS artifact/request persistence."""
+    clean_project = (
+        project_id
+        or os.getenv("GOOGLE_CLOUD_PROJECT")
+        or os.getenv("PROJECT_ID")
+        or "solar-dialect-264808"
+    ).strip()
+    bucket_name = (os.getenv("TAAS_STATE_BUCKET") or "terraform-implementation").strip()
+    if not bucket_name:
+        return None, "", clean_project
+    try:
+        from google.cloud import storage
+
+        return storage.Client(project=clean_project), bucket_name, clean_project
+    except Exception as exc:
+        print(f"[TaaS][GCS Warn] Storage client unavailable: {exc}")
+        return None, bucket_name, clean_project
+
+
+def _sync_artifacts_to_gcs(provider: str = "gcp", project_id: str | None = None) -> None:
+    """Upload active Terraform artifact files (.tf, .tfvars, .py) to gs://<bucket>/taas/<project>/artifacts/<provider>/."""
+    prov = (provider or "gcp").strip().lower()
+    client, bucket_name, clean_project = _resolve_gcs_storage_context(project_id)
+    if client is None or not bucket_name:
+        return
+    artifacts_dir = _artifacts_dir_for_provider(prov)
+    if not artifacts_dir.is_dir():
+        return
+    prefix = f"taas/{clean_project}/artifacts/{prov}/"
+    try:
+        bucket = client.bucket(bucket_name)
+        for file_path in sorted(artifacts_dir.iterdir()):
+            if file_path.is_file() and file_path.suffix in _ARTIFACT_SYNC_EXTENSIONS:
+                blob = bucket.blob(f"{prefix}{file_path.name}")
+                blob.upload_from_filename(str(file_path))
+    except Exception as exc:
+        print(f"[TaaS][GCS Artifacts Warn] Upload failed for {prov}: {exc}")
+
+
+def _pull_artifacts_from_gcs(
+    provider: str = "gcp",
+    project_id: str | None = None,
+    force: bool = False,
+) -> bool:
+    """Restore artifact files from gs://<bucket>/taas/<project>/artifacts/<provider>/ into local workspace."""
+    prov = (provider or "gcp").strip().lower()
+    artifacts_dir = _artifacts_dir_for_provider(prov)
+    has_local_tf = artifacts_dir.is_dir() and any(artifacts_dir.glob("*.tf"))
+    if not force and (prov in _PULLED_ARTIFACT_PROVIDERS or has_local_tf):
+        return False
+
+    client, bucket_name, clean_project = _resolve_gcs_storage_context(project_id)
+    if client is None or not bucket_name:
+        return False
+    prefix = f"taas/{clean_project}/artifacts/{prov}/"
+    pulled_any = False
+    try:
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        for blob in client.list_blobs(bucket_name, prefix=prefix):
+            rel = blob.name[len(prefix) :]
+            if not rel or "/" in rel:
+                continue
+            dest = artifacts_dir / Path(rel).name
+            if dest.suffix not in _ARTIFACT_SYNC_EXTENSIONS:
+                continue
+            blob.download_to_filename(str(dest))
+            pulled_any = True
+        _PULLED_ARTIFACT_PROVIDERS.add(prov)
+    except Exception as exc:
+        print(f"[TaaS][GCS Artifacts Warn] Download failed for {prov}: {exc}")
+    return pulled_any
+
+
+def _upload_request_file_to_gcs(
+    request_id: str,
+    local_path: Path,
+    project_id: str | None = None,
+) -> None:
+    """Upload a request metadata or plan file to gs://<bucket>/taas/<project>/requests/<request_id>/."""
+    client, bucket_name, clean_project = _resolve_gcs_storage_context(project_id)
+    if client is None or not bucket_name or not local_path.is_file():
+        return
+    blob_path = f"taas/{clean_project}/requests/{request_id}/{local_path.name}"
+    try:
+        client.bucket(bucket_name).blob(blob_path).upload_from_filename(str(local_path))
+    except Exception as exc:
+        print(f"[TaaS][GCS Requests Warn] Upload failed for {blob_path}: {exc}")
+
+
+def _pull_requests_from_gcs(
+    project_id: str | None = None,
+    request_id: str | None = None,
+    force: bool = False,
+) -> None:
+    """Restore request.json / terraform.tfplan records from GCS on cold starts."""
+    global _PULLED_REQUESTS_ONCE
+    if not force and not request_id and _PULLED_REQUESTS_ONCE:
+        return
+    client, bucket_name, clean_project = _resolve_gcs_storage_context(project_id)
+    if client is None or not bucket_name:
+        return
+    prefix = (
+        f"taas/{clean_project}/requests/{request_id}/"
+        if request_id
+        else f"taas/{clean_project}/requests/"
+    )
+    try:
+        for blob in client.list_blobs(bucket_name, prefix=prefix):
+            rel = blob.name[len(f"taas/{clean_project}/requests/") :]
+            parts = [p for p in rel.split("/") if p]
+            if len(parts) != 2:
+                continue
+            req_uuid, fname = parts
+            if fname not in ("request.json", "terraform.tfplan"):
+                continue
+            try:
+                safe_id = str(UUID(req_uuid))
+            except (ValueError, TypeError):
+                continue
+            dest = REQUESTS_DIR / safe_id / fname
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.is_file() or force:
+                blob.download_to_filename(str(dest))
+        if not request_id:
+            _PULLED_REQUESTS_ONCE = True
+    except Exception as exc:
+        print(f"[TaaS][GCS Requests Warn] Download failed: {exc}")
+
+
 def _request_record_path(request_id: str) -> Path:
     """Build a safe request-record path from a UUID."""
     try:
@@ -280,18 +511,25 @@ def _request_record_path(request_id: str) -> Path:
 
 
 def _save_record(record: dict) -> None:
-    """Write request progress locally using an atomic file replacement."""
+    """Write request progress locally using an atomic file replacement and mirror to GCS."""
     path = _request_record_path(record["request_id"])
     path.parent.mkdir(parents=True, exist_ok=True)
     record["updated_at"] = _now()
     temporary_path = path.with_suffix(".json.tmp")
     temporary_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
     temporary_path.replace(path)
+    _upload_request_file_to_gcs(
+        record["request_id"],
+        path,
+        project_id=record.get("project_id"),
+    )
 
 
 def _load_record(request_id: str) -> dict:
-    """Read the local record for a previously generated request."""
+    """Read the record for a previously generated request (restoring from GCS if absent locally)."""
     path = _request_record_path(request_id)
+    if not path.is_file():
+        _pull_requests_from_gcs(request_id=str(UUID(request_id)), force=True)
     if not path.is_file():
         raise FileNotFoundError(f"No request record found for ID: {request_id}")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -311,6 +549,9 @@ def _find_records(
     dataset_id: str | None = None,
 ) -> list[dict]:
     """Search existing request records matching filters."""
+    has_local_requests = REQUESTS_DIR.exists() and any(REQUESTS_DIR.iterdir())
+    if not has_local_requests:
+        _pull_requests_from_gcs(project_id=project_id)
     results = []
     if not REQUESTS_DIR.exists():
         return results
@@ -350,16 +591,16 @@ def _ensure_common_artifacts(
     Copies code directly from terraform_starters/gcp/common/ (GCP) or terraform_starters/aws/common/ (AWS).
     """
     prov = (provider or ("aws" if artifacts_dir.name == "aws" else "gcp")).strip().lower()
-    starter_common = AWS_COMMON_STARTER_DIR if prov == "aws" else COMMON_STARTER_DIR
+    common_sub = ("aws", "common") if prov == "aws" else ("gcp", "common")
     artifacts_dir.mkdir(parents=True, exist_ok=True)
 
     main_tf = artifacts_dir / "main.tf"
-    starter_main = starter_common / "main.tf"
+    starter_main = _get_starter_file(*common_sub, "main.tf", project_id=project_id)
     if starter_main.is_file():
         shutil.copy2(starter_main, main_tf)
 
     variables_tf = artifacts_dir / "variables.tf"
-    starter_vars = starter_common / "variables.tf"
+    starter_vars = _get_starter_file(*common_sub, "variables.tf", project_id=project_id)
     if starter_vars.is_file():
         shutil.copy2(starter_vars, variables_tf)
 
@@ -396,12 +637,11 @@ def _ensure_function_source_zip(
         or os.getenv("TAAS_STATE_BUCKET", "").strip()
         or "terraform-implementation"
     )
-    target_object = object_name or f"taas/{project_id.strip()}/functions/{tf_name}-source.zip"
+    target_object = object_name or f"taas/{project_id.strip()}/artifacts/gcp/functions/{tf_name}-source.zip"
 
-    src_dir = STARTERS_DIR / "gcp" / "cloud_run_function" / "src"
     custom_main_py = GCP_ARTIFACTS_DIR / "function.py"
-    starter_main_py = src_dir / "main.py"
-    req_txt = src_dir / "requirements.txt"
+    starter_main_py = _get_starter_file("gcp", "cloud_run_function", "src", "main.py", project_id=project_id)
+    req_txt = _get_starter_file("gcp", "cloud_run_function", "src", "requirements.txt", project_id=project_id)
 
     main_code = (
         custom_main_py.read_text(encoding="utf-8")
@@ -458,15 +698,16 @@ def _build_resource_hcl(
     clean_name = resource_name.strip()
     clean_project = project_id.strip()
     clean_location = location.strip()
+    _ensure_starters_synced_from_gcs(project_id=clean_project)
 
     if resource_type == "gcp.bigquery_dataset":
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", clean_name)
         tf_address = f"google_bigquery_dataset.{tf_name}"
 
         # Load starter code from terraform_starters/gcp/bigquery_dataset/
-        starter_file = STARTERS_DIR / "gcp" / "bigquery_dataset" / "dataset.tf"
+        starter_file = _get_starter_file("gcp", "bigquery_dataset", "dataset.tf", project_id=clean_project)
         if not starter_file.is_file():
-            starter_file = STARTERS_DIR / "gcp" / "bigquery_dataset" / "bigquery_dataset.tf"
+            starter_file = _get_starter_file("gcp", "bigquery_dataset", "bigquery_dataset.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -511,9 +752,9 @@ def _build_resource_hcl(
                 schema_attr_fallback = f"\n  schema = <<EOF\n{schema_json}\nEOF\n"
 
         # Load starter code from terraform_starters/gcp/bigquery_table/
-        starter_file = STARTERS_DIR / "gcp" / "bigquery_table" / "table.tf"
+        starter_file = _get_starter_file("gcp", "bigquery_table", "table.tf", project_id=clean_project)
         if not starter_file.is_file():
-            starter_file = STARTERS_DIR / "gcp" / "bigquery_table" / "bigquery_table.tf"
+            starter_file = _get_starter_file("gcp", "bigquery_table", "bigquery_table.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -559,7 +800,7 @@ def _build_resource_hcl(
             versioning_enabled = versioning_enabled.lower() not in ("false", "0", "no", "disabled")
         versioning_str = "true" if versioning_enabled else "false"
 
-        starter_file = STARTERS_DIR / "gcp" / "storage_bucket" / "bucket.tf"
+        starter_file = _get_starter_file("gcp", "storage_bucket", "bucket.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -596,7 +837,7 @@ def _build_resource_hcl(
         tf_name = re.sub(r"[^A-Za-z0-9_]", "_", clean_name)
         tf_address = f"google_pubsub_topic.{tf_name}"
 
-        starter_file = STARTERS_DIR / "gcp" / "pubsub_topic" / "topic.tf"
+        starter_file = _get_starter_file("gcp", "pubsub_topic", "topic.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -631,7 +872,7 @@ def _build_resource_hcl(
         ack_seconds = config.get("ack_deadline_seconds", 20)
         retention = config.get("message_retention_duration", "604800s")
 
-        starter_file = STARTERS_DIR / "gcp" / "pubsub_subscription" / "subscription.tf"
+        starter_file = _get_starter_file("gcp", "pubsub_subscription", "subscription.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -675,7 +916,7 @@ def _build_resource_hcl(
             zone = f"{clean_location}-a"
         machine_type = str(config.get("machine_type") or "e2-micro").strip()
 
-        starter_file = STARTERS_DIR / "gcp" / "compute_instance" / "compute.tf"
+        starter_file = _get_starter_file("gcp", "compute_instance", "compute.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -728,7 +969,7 @@ def _build_resource_hcl(
         runtime = str(config.get("runtime") or "python312").strip()
         entry_point = str(config.get("entry_point") or "hello_http").strip()
 
-        starter_file = STARTERS_DIR / "gcp" / "cloud_run_function" / "function.tf"
+        starter_file = _get_starter_file("gcp", "cloud_run_function", "function.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -780,7 +1021,7 @@ def _build_resource_hcl(
         db_version = str(config.get("database_version") or "POSTGRES_15").strip()
         tier = str(config.get("tier") or "db-f1-micro").strip()
 
-        starter_file = STARTERS_DIR / "gcp" / "cloud_sql_instance" / "sql.tf"
+        starter_file = _get_starter_file("gcp", "cloud_sql_instance", "sql.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -824,7 +1065,7 @@ def _build_resource_hcl(
         instance_type = str(config.get("instance_type") or "t3.micro").strip()
         custom_ami = str(config.get("ami") or "").strip()
 
-        starter_file = STARTERS_DIR / "aws" / "ec2_instance" / "ec2.tf"
+        starter_file = _get_starter_file("aws", "ec2_instance", "ec2.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -861,7 +1102,7 @@ def _build_resource_hcl(
         tf_address = f"aws_s3_bucket.{tf_name}"
         force_destroy = bool(config.get("force_destroy", False))
 
-        starter_file = STARTERS_DIR / "aws" / "s3_bucket" / "s3.tf"
+        starter_file = _get_starter_file("aws", "s3_bucket", "s3.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -893,7 +1134,7 @@ def _build_resource_hcl(
         tf_address = f"aws_glue_catalog_database.{tf_name}"
         desc = str(config.get("description") or "AWS Glue Catalog database managed by TaaS").strip()
 
-        starter_file = STARTERS_DIR / "aws" / "glue_database" / "glue_database.tf"
+        starter_file = _get_starter_file("aws", "glue_database", "glue_database.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -944,7 +1185,7 @@ def _build_resource_hcl(
             sd_inner = f"{loc_line}{col_blocks}".rstrip()
             sd_block = f"\n\n  storage_descriptor {{\n{sd_inner}\n  }}"
 
-        starter_file = STARTERS_DIR / "aws" / "glue_table" / "glue_table.tf"
+        starter_file = _get_starter_file("aws", "glue_table", "glue_table.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -973,7 +1214,7 @@ def _build_resource_hcl(
             tf_name = f"sns_{tf_name}"
         tf_address = f"aws_sns_topic.{tf_name}"
 
-        starter_file = STARTERS_DIR / "aws" / "sns_topic" / "sns.tf"
+        starter_file = _get_starter_file("aws", "sns_topic", "sns.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -1008,7 +1249,7 @@ def _build_resource_hcl(
         topic_expr, is_hcl_ref = _resolve_sns_topic_arn(raw_topic, clean_location)
         topic_hcl_val = topic_expr if is_hcl_ref else f'"{topic_expr}"'
 
-        starter_file = STARTERS_DIR / "aws" / "sns_subscription" / "sns_subscription.tf"
+        starter_file = _get_starter_file("aws", "sns_subscription", "sns_subscription.tf", project_id=clean_project)
         if starter_file.is_file():
             template = starter_file.read_text(encoding="utf-8")
             template_lines = [l for l in template.splitlines() if not l.startswith("#")]
@@ -1538,7 +1779,7 @@ def _run_terraform(
 
 def _get_state_bucket(project_id: str) -> tuple[str | None, str | None]:
     """Inspect and require an existing, versioned GCS bucket for remote state."""
-    bucket_name = os.getenv("TAAS_STATE_BUCKET", "").strip()
+    bucket_name = (os.getenv("TAAS_STATE_BUCKET") or "terraform-implementation").strip()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket_name):
         return None, (
             "TAAS_STATE_BUCKET environment variable is not set to a valid bucket name. "
@@ -1770,6 +2011,7 @@ def generate_resource_files(
 
     output_dir = _artifacts_dir_for_provider(provider)
     output_dir.mkdir(parents=True, exist_ok=True)
+    _pull_artifacts_from_gcs(provider, project_id=effective_project)
     state_bucket = os.getenv("TAAS_STATE_BUCKET", "").strip()
 
     # 1. Ensure common artifacts (main.tf, variables.tf, terraform.tfvars, backend.tfvars)
@@ -1786,8 +2028,9 @@ def generate_resource_files(
 
     primary_tf = output_dir / primary_tf_name
 
-    # 3. Upsert resource block into primary .tf file
+    # 3. Upsert resource block into primary .tf file and sync to GCS artifacts folder
     _upsert_resource_block(primary_tf, tf_address, hcl_block)
+    _sync_artifacts_to_gcs(provider, project_id=effective_project)
 
     request_id = str(uuid4())
     print(f"\n[TaaS] Adding {normalized_type} '{resource_name}' to '{primary_tf.name}' ({provider.upper()})...")
@@ -1877,14 +2120,18 @@ def sync_terraform_state(
     state_bucket = os.getenv("TAAS_STATE_BUCKET", "terraform-implementation").strip()
 
     target_dir = _artifacts_dir_for_provider(prov)
+    _ensure_starters_synced_from_gcs(project_id=clean_project, force=True)
     _ensure_common_artifacts(target_dir, clean_project, default_loc, state_bucket, provider=prov)
 
-    preserve_addr = None
+    preserve_addrs: set[str] = set()
     preserve_action = None
     if preserve_request_id:
         try:
             p_rec = _load_record(preserve_request_id)
-            preserve_addr = p_rec.get("expected_address")
+            if p_rec.get("expected_addresses"):
+                preserve_addrs.update(a for a in p_rec["expected_addresses"] if a)
+            elif p_rec.get("expected_address"):
+                preserve_addrs.add(p_rec["expected_address"])
             preserve_action = p_rec.get("action")
         except Exception:
             pass
@@ -1995,7 +2242,7 @@ def sync_terraform_state(
                 "runtime": build_cfg.get("runtime") or "python312",
                 "entry_point": build_cfg.get("entry_point") or "hello_http",
                 "source_bucket": storage_src.get("bucket") or state_bucket,
-                "source_object": storage_src.get("object") or f"taas/{clean_project}/functions/{tf_name}-source.zip",
+                "source_object": storage_src.get("object") or f"taas/{clean_project}/artifacts/gcp/functions/{tf_name}-source.zip",
             }
         elif norm_type == "gcp.cloud_sql_instance":
             res_name = attrs.get("name") or tf_name
@@ -2050,7 +2297,7 @@ def sync_terraform_state(
             continue
 
         # If this resource is currently being deactivated in the active request, keep it commented out
-        if preserve_action == "DEACTIVATE" and tf_address == preserve_addr:
+        if preserve_action == "DEACTIVATE" and tf_address in preserve_addrs:
             continue
 
         tf_file = target_dir / spec["primary_tf"]
@@ -2081,13 +2328,32 @@ def sync_terraform_state(
 
         synced_addresses.append(tf_address)
 
-        # Ensure .taas/requests has an active READY record for this state resource
-        existing_recs = _find_records(
+        # Ensure .taas/requests' latest lifecycle status for this state resource is READY/APPLIED
+        all_type_recs = _find_records(
             project_id=res_project,
-            resource_name=res_name,
             resource_type=norm_type,
         )
-        has_active_rec = any(r.get("status") in ("READY", "APPLIED") for r in existing_recs)
+        existing_recs = [
+            r for r in all_type_recs
+            if (not r.get("is_batch"))
+            and (
+                r.get("expected_address") == tf_address
+                or r.get("resource_name") == res_name
+            )
+        ]
+        if norm_type == "aws.sns_subscription":
+            for r in existing_recs:
+                r_n = (r.get("resource_name") or "").strip()
+                if r_n and r_n != tf_name:
+                    res_name = r_n
+                    break
+        latest_valid_status = None
+        for r in existing_recs:
+            st = r.get("status")
+            if st in ("READY", "APPLIED", "DEACTIVATED", "DEACTIVATE_UNCONFIRMED", "DELETED"):
+                latest_valid_status = st
+                break
+        has_active_rec = latest_valid_status in ("READY", "APPLIED")
         if not has_active_rec:
             sync_id = str(uuid4())
             _save_record(
@@ -2126,24 +2392,27 @@ def sync_terraform_state(
             r_type, r_name = match.group(1), match.group(2)
             addr = f"{r_type}.{r_name}"
             if addr not in state_addresses:
-                if preserve_addr and addr == preserve_addr and preserve_action in ("CREATE", "RECREATE"):
+                if addr in preserve_addrs and preserve_action in ("CREATE", "RECREATE"):
                     continue
                 _toggle_resource_block_in_file(tf_file, addr, comment_out=True)
 
     # Mark stale request records whose expected_address is no longer present in remote state as DELETED
     for rec in _find_records(project_id=clean_project):
+        if rec.get("is_batch"):
+            continue
         rec_prov = rec.get("provider") or SUPPORTED_RESOURCES.get(rec.get("resource_type", ""), {}).get("provider", "gcp")
         if rec_prov != prov:
             continue
         rec_addr = rec.get("expected_address")
         if not rec_addr or rec_addr in state_addresses:
             continue
-        if preserve_addr and rec_addr == preserve_addr and preserve_action in ("CREATE", "RECREATE"):
+        if rec_addr in preserve_addrs and preserve_action in ("CREATE", "RECREATE"):
             continue
         if rec.get("status") in ("READY", "APPLIED", "DEACTIVATE_UNCONFIRMED", "DEACTIVATED"):
             _set_status(rec, "DELETED", f"Synced with GCS state: '{rec_addr}' is no longer in remote state.")
 
     _run_terraform(["fmt", "-recursive"], target_dir)
+    _sync_artifacts_to_gcs(prov, project_id=clean_project)
     return {
         "status": "SUCCESS",
         "provider": prov,
@@ -2191,6 +2460,7 @@ def plan_resource(request_id: str) -> dict:
     print(f"[TaaS] Single shared working directory: {working_directory}")
     print(f"[TaaS] Authoritative single remote state: {state_uri}")
 
+    _pull_artifacts_from_gcs(provider, project_id=clean_project)
     _ensure_common_artifacts(
         working_directory,
         clean_project,
@@ -2224,7 +2494,7 @@ def plan_resource(request_id: str) -> dict:
             project_id=clean_project,
             tf_name=tf_name,
             bucket_name=cfg.get("source_bucket") or bucket_name,
-            object_name=cfg.get("source_object") or f"taas/{clean_project}/functions/{tf_name}-source.zip",
+            object_name=cfg.get("source_object") or f"taas/{clean_project}/artifacts/gcp/functions/{tf_name}-source.zip",
         )
 
     # Validate & normalize SNS subscription topic_arn before running terraform plan
@@ -2314,7 +2584,10 @@ def plan_resource(request_id: str) -> dict:
     saved_plan = private_dir / "terraform.tfplan"
     saved_plan.unlink(missing_ok=True)
 
-    expected_address = record.get("expected_address", "")
+    expected_addresses = [
+        a for a in (record.get("expected_addresses") or ([record["expected_address"]] if record.get("expected_address") else []))
+        if a
+    ]
     plan_args = [
         "plan",
         "-input=false",
@@ -2322,8 +2595,8 @@ def plan_resource(request_id: str) -> dict:
         "-parallelism=2",
         "-lock-timeout=5m",
     ]
-    if expected_address:
-        plan_args.append(f"-target={expected_address}")
+    for addr in expected_addresses:
+        plan_args.append(f"-target={addr}")
     plan_args.append("-out=terraform.tfplan")
 
     result = _run_terraform(plan_args, working_directory)
@@ -2339,17 +2612,19 @@ def plan_resource(request_id: str) -> dict:
             "-no-color",
             "-lock-timeout=5m",
         ]
-        if expected_address:
-            retry_args.append(f"-target={expected_address}")
+        for addr in expected_addresses:
+            retry_args.append(f"-target={addr}")
         retry_args.append("-out=terraform.tfplan")
         result = _run_terraform(retry_args, working_directory)
     if result["returncode"] != 0:
         _set_status(record, "PLAN_FAILED", "Terraform plan failed.")
         return {"status": "ERROR", "step": "plan", "message": result["output"][-16000:]}
 
-    # Backup the plan file to the private request directory
+    # Backup the plan file to the private request directory and GCS requests folder
     if local_plan.is_file():
         shutil.copy2(local_plan, saved_plan)
+        _upload_request_file_to_gcs(request_id, saved_plan, project_id=clean_project)
+    _sync_artifacts_to_gcs(provider, project_id=clean_project)
 
     readable_plan = _run_terraform(["show", "-no-color", "terraform.tfplan"], working_directory)
     json_plan = _run_terraform(
@@ -2389,10 +2664,10 @@ def plan_resource(request_id: str) -> dict:
     # 3. Inspect Plan AST for Safety
     action = record.get("action", "CREATE")
     expected_actions = ["delete"] if action == "DEACTIVATE" else ["create"]
-    expected_address = record.get("expected_address", "")
+    expected_set = set(expected_addresses)
 
     unexpected_changes = []
-    found_expected = False
+    found_expected_addrs: set[str] = set()
     for change in plan_data.get("resource_changes", []):
         address = change.get("address", "unknown")
         mode = change.get("mode", "managed")
@@ -2401,13 +2676,20 @@ def plan_resource(request_id: str) -> dict:
             continue
         if mode == "data" and actions == ["read"]:
             continue
-        if address != expected_address or actions != expected_actions:
+        if address not in expected_set or actions != expected_actions:
             unexpected_changes.append({"address": address, "actions": actions})
         else:
-            found_expected = True
+            found_expected_addrs.add(address)
+
+    found_expected = (
+        expected_set.issubset(found_expected_addrs)
+        if len(expected_set) <= 1
+        else len(found_expected_addrs) > 0
+    )
 
     if unexpected_changes:
-        detail_msg = f"Plan contains unexpected actions {unexpected_changes}. Expected {expected_actions} on {expected_address}."
+        expected_label = expected_addresses[0] if len(expected_addresses) == 1 else expected_addresses
+        detail_msg = f"Plan contains unexpected actions {unexpected_changes}. Expected {expected_actions} on {expected_label}."
         print(f"[TaaS][Plan BLOCKED] {detail_msg}")
         _set_status(record, "BLOCKED_PLAN", detail_msg)
         return {
@@ -2418,12 +2700,13 @@ def plan_resource(request_id: str) -> dict:
         }
 
     if not found_expected:
-        _set_status(record, "PLAN_FAILED", f"No {expected_actions[0]} change planned for '{expected_address}'.")
+        expected_label = expected_addresses[0] if expected_addresses else ""
+        _set_status(record, "PLAN_FAILED", f"No {expected_actions[0]} change planned for '{expected_label}'.")
         return {
             "status": "ERROR",
             "step": "plan",
             "message": (
-                f"Terraform plan produced 0 changes for '{expected_address}' (expected {expected_actions[0]}). "
+                f"Terraform plan produced 0 changes for '{expected_label}' (expected {expected_actions[0]}). "
                 "The resource may already exist in remote state or be missing from active .tf files."
             ),
             "plan_summary": readable_plan["output"][:15000],
@@ -2439,6 +2722,10 @@ def plan_resource(request_id: str) -> dict:
     for raw_line in raw_plan_text.splitlines():
         s_line = raw_line.strip()
         if s_line.startswith("# ") and ("will be " in s_line or "must be " in s_line):
+            if in_res_block:
+                compact_lines.append("  }")
+                compact_lines.append("")
+                in_res_block = False
             compact_lines.append(s_line)
         elif re.match(r"^[+-~]?\s*resource\s+\"[^\"]+\"\s+\"[^\"]+\"\s*\{", s_line):
             compact_lines.append(s_line)
@@ -2531,6 +2818,8 @@ def apply_resource(
         }
 
     if not saved_plan.is_file():
+        _pull_requests_from_gcs(project_id=record.get("project_id"), request_id=request_id, force=True)
+    if not saved_plan.is_file():
         return {"status": "ERROR", "message": "Saved plan file is missing."}
 
     actual_digest = hashlib.sha256(saved_plan.read_bytes()).hexdigest()
@@ -2550,6 +2839,32 @@ def apply_resource(
         if bucket_name
         else f"taas/{clean_project}/{provider}"
     )
+
+    # Ensure artifacts & .terraform initialization exist even on cold-started containers
+    _pull_artifacts_from_gcs(provider, project_id=clean_project)
+    if not (working_directory / ".terraform").exists():
+        default_loc = "ap-south-1" if provider == "aws" else "asia-south2"
+        _ensure_common_artifacts(
+            working_directory,
+            clean_project,
+            record.get("location") or default_loc,
+            bucket_name,
+            provider=provider,
+        )
+        prefix = f"taas/{clean_project}/{provider}"
+        init_res = _run_terraform(
+            [
+                "init",
+                "-input=false",
+                "-reconfigure",
+                f"-backend-config=bucket={bucket_name}",
+                f"-backend-config=prefix={prefix}",
+            ],
+            working_directory,
+        )
+        if init_res["returncode"] != 0:
+            _set_status(record, "APPLY_FAILED", "Terraform init before apply failed.")
+            return {"status": "ERROR", "step": "init", "message": init_res["output"][-12000:]}
 
     print(f"\n[TaaS] Applying approved Terraform plan for Request ID: {request_id}")
     print(f"[TaaS] Target plan file: {plan_target} in {working_directory.resolve()}")
@@ -2582,8 +2897,29 @@ def apply_resource(
         _set_status(
             record,
             "DEACTIVATED",
-            "Resource has been deactivated and deleted from cloud. Verification is next.",
+            "Resource(s) deactivated and deleted from cloud. Verification is next.",
         )
+        if record.get("is_batch") and record.get("batch_items"):
+            for b_item in record["batch_items"]:
+                item_rec = {
+                    "request_id": str(uuid4()),
+                    "parent_batch_id": request_id,
+                    "action": "DEACTIVATE",
+                    "provider": b_item.get("provider", provider),
+                    "resource_type": b_item.get("resource_type"),
+                    "resource_name": b_item.get("resource_name"),
+                    "project_id": b_item.get("project_id", record["project_id"]),
+                    "location": b_item.get("location", ""),
+                    "resource_config": b_item.get("resource_config") or {},
+                    "artifact_directory": record.get("artifact_directory"),
+                    "primary_tf_file": b_item.get("primary_tf_file"),
+                    "expected_address": b_item.get("expected_address"),
+                    "status": "DEACTIVATED",
+                    "status_message": f"Deactivated in batch request {request_id}.",
+                    "created_at": _now(),
+                    "updated_at": _now(),
+                }
+                _save_record(item_rec)
     else:
         _set_status(
             record,
@@ -2694,6 +3030,7 @@ def plan_deactivate_resource(
     )
 
     # Ensure runtime artifacts directory and common files exist
+    _pull_artifacts_from_gcs(provider, project_id=project_id)
     default_loc = "ap-south-1" if provider == "aws" else "asia-south2"
     state_bucket = os.getenv("TAAS_STATE_BUCKET", "").strip()
     _ensure_common_artifacts(
@@ -2722,6 +3059,7 @@ def plan_deactivate_resource(
             "status": "ERROR",
             "message": f"Could not find resource block '{expected_address}' in '{tf_file.name}' to comment out.",
         }
+    _sync_artifacts_to_gcs(provider, project_id=project_id)
 
     # 2. Create a new deactivation request record
     deact_id = str(uuid4())
@@ -2739,6 +3077,169 @@ def plan_deactivate_resource(
 
     # 3. Run plan_resource for the deactivation action
     return plan_resource(deact_id)
+
+
+def plan_deactivate_resources_batch(
+    items: list[dict],
+    project_id: str | None = None,
+    provider: str | None = None,
+) -> dict:
+    """Comment out multiple resources' Terraform blocks and generate a single destroy plan.
+
+    All selected resources must belong to the same cloud provider ('gcp' or 'aws') so they
+    can be planned and applied in a single Terraform request and Approval Gate.
+    """
+    if not items:
+        return {"status": "ERROR", "message": "Select at least one resource to delete."}
+
+    default_project = (
+        project_id
+        or os.getenv("GOOGLE_CLOUD_PROJECT")
+        or os.getenv("PROJECT_ID")
+        or "solar-dialect-264808"
+    ).strip()
+
+    resolved_items: list[dict] = []
+    providers_seen: set[str] = set()
+    file_backups: dict[Path, str | None] = {}
+
+    def _restore_backups() -> None:
+        for path, orig in file_backups.items():
+            try:
+                if orig is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_text(orig, encoding="utf-8")
+            except Exception:
+                pass
+
+    for raw in items:
+        raw_name = (raw.get("resource_name") or raw.get("tf_name") or raw.get("cloud_name") or "").strip()
+        if not raw_name:
+            continue
+        raw_type = (raw.get("resource_type") or "").strip()
+        raw_cat = (raw.get("resource_category") or "").strip()
+        inferred_prov = (provider or ("aws" if raw_type.startswith("aws.") else "gcp")).strip().lower()
+        if not raw_type:
+            raw_type = f"{inferred_prov}.{raw_cat}" if raw_cat else "gcp.storage_bucket"
+        normalized_type = _normalize_resource_type(raw_type)
+        spec = SUPPORTED_RESOURCES.get(normalized_type)
+        if not spec:
+            _restore_backups()
+            return {"status": "ERROR", "message": f"Unsupported resource type: '{raw_type}'."}
+
+        item_prov = spec.get("provider", "gcp")
+        providers_seen.add(item_prov)
+        if len(providers_seen) > 1:
+            _restore_backups()
+            return {
+                "status": "ERROR",
+                "message": "Batch deletion must target one cloud provider at a time (either all GCP or all AWS).",
+            }
+
+        item_project = (raw.get("project_id") or default_project).strip()
+        dataset_id = raw.get("dataset_id") or raw.get("database_name")
+        matching = _find_records(
+            project_id=item_project,
+            resource_name=raw_name,
+            resource_type=normalized_type,
+            dataset_id=dataset_id,
+        )
+        if not matching:
+            _restore_backups()
+            return {
+                "status": "NOT_FOUND",
+                "message": f"No existing deployment found for {normalized_type} '{raw_name}' in project '{item_project}'.",
+            }
+
+        active_record = matching[0]
+        output_dir = _artifacts_dir_for_provider(item_prov)
+        _pull_artifacts_from_gcs(item_prov, project_id=item_project)
+        tf_file = output_dir / spec["primary_tf"]
+        expected_address = _resolve_expected_address(
+            normalized_type, raw_name, active_record, dataset_id=dataset_id
+        )
+
+        default_loc = "ap-south-1" if item_prov == "aws" else "asia-south2"
+        state_bucket = os.getenv("TAAS_STATE_BUCKET", "").strip()
+        _ensure_common_artifacts(
+            output_dir,
+            item_project,
+            active_record.get("location", default_loc),
+            state_bucket,
+            provider=item_prov,
+        )
+
+        if tf_file not in file_backups:
+            file_backups[tf_file] = tf_file.read_text(encoding="utf-8") if tf_file.is_file() else None
+
+        if not tf_file.is_file():
+            hcl_block, _, _ = _build_resource_hcl(
+                resource_type=normalized_type,
+                resource_name=raw_name,
+                project_id=item_project,
+                location=active_record.get("location", default_loc),
+                config=active_record.get("resource_config"),
+            )
+            _upsert_resource_block(tf_file, expected_address, hcl_block)
+
+        toggled = _toggle_resource_block_in_file(tf_file, expected_address, comment_out=True)
+        if not toggled:
+            _restore_backups()
+            return {
+                "status": "ERROR",
+                "message": f"Could not find resource block '{expected_address}' in '{tf_file.name}' to comment out.",
+            }
+
+        resolved_items.append(
+            {
+                "provider": item_prov,
+                "resource_type": normalized_type,
+                "resource_name": raw_name,
+                "project_id": item_project,
+                "location": active_record.get("location", default_loc),
+                "resource_config": dict(active_record.get("resource_config") or {}),
+                "primary_tf_file": str(tf_file.resolve()),
+                "expected_address": expected_address,
+                "tf_resource_name": expected_address.split(".", 1)[-1],
+            }
+        )
+
+    if not resolved_items:
+        _restore_backups()
+        return {"status": "ERROR", "message": "No valid active resources were selected for deletion."}
+
+    batch_prov = next(iter(providers_seen))
+    output_dir = _artifacts_dir_for_provider(batch_prov)
+    expected_addresses = list(dict.fromkeys(it["expected_address"] for it in resolved_items))
+    first_item = resolved_items[0]
+
+    batch_id = str(uuid4())
+    batch_record = {
+        "request_id": batch_id,
+        "action": "DEACTIVATE",
+        "is_batch": True,
+        "provider": batch_prov,
+        "resource_type": first_item["resource_type"],
+        "resource_name": f"{len(resolved_items)} resource(s)",
+        "project_id": first_item["project_id"],
+        "location": first_item["location"],
+        "resource_config": {},
+        "artifact_directory": str(output_dir.resolve()),
+        "primary_tf_file": first_item["primary_tf_file"],
+        "expected_address": expected_addresses[0],
+        "expected_addresses": expected_addresses,
+        "batch_items": resolved_items,
+        "status": "ARTIFACTS_READY",
+        "status_message": (
+            f"Commented out {len(resolved_items)} resource block(s). Ready to plan batch deactivation."
+        ),
+        "created_at": _now(),
+        "updated_at": _now(),
+    }
+    _save_record(batch_record)
+    _sync_artifacts_to_gcs(batch_prov, project_id=first_item["project_id"])
+    return plan_resource(batch_id)
 
 
 def plan_recreate_resource(
@@ -2782,6 +3283,7 @@ def plan_recreate_resource(
     )
 
     # Ensure runtime artifacts directory and common files exist
+    _pull_artifacts_from_gcs(provider, project_id=project_id)
     default_loc = "ap-south-1" if provider == "aws" else "asia-south2"
     state_bucket = os.getenv("TAAS_STATE_BUCKET", "").strip()
     _ensure_common_artifacts(
@@ -2802,6 +3304,7 @@ def plan_recreate_resource(
             "status": "ERROR",
             "message": f"Could not find resource block '{expected_address}' in '{tf_file.name}' to uncomment.",
         }
+    _sync_artifacts_to_gcs(provider, project_id=project_id)
 
     # 2. Create a recreation request record
     recreate_id = str(uuid4())
@@ -3689,6 +4192,55 @@ async def verify_resource(request_id: str) -> dict:
     except Exception as exc:
         return {"status": "ERROR", "message": str(exc)}
 
+    if record.get("is_batch") and record.get("batch_items"):
+        batch_items = record["batch_items"]
+
+        async def _verify_single_item(item: dict) -> dict:
+            rtype = item.get("resource_type", "")
+            verifier = VERIFIERS.get(rtype)
+            if not verifier:
+                return {
+                    "resource_type": rtype,
+                    "resource_name": item.get("resource_name"),
+                    "status": "DEACTIVATED" if record.get("action") == "DEACTIVATE" else "READY",
+                }
+            sub_record = {
+                **item,
+                "request_id": request_id,
+                "action": record.get("action", "DEACTIVATE"),
+                "status": record.get("status", "DEACTIVATED"),
+            }
+            try:
+                res = await verifier(sub_record)
+                return {
+                    "resource_type": rtype,
+                    "resource_name": item.get("resource_name"),
+                    "status": res.get("status", "UNKNOWN"),
+                    "message": res.get("message", ""),
+                }
+            except Exception as exc:
+                return {
+                    "resource_type": rtype,
+                    "resource_name": item.get("resource_name"),
+                    "status": "ERROR",
+                    "message": str(exc),
+                }
+
+        results = await asyncio.gather(*(_verify_single_item(it) for it in batch_items))
+        verified_ok = all(r.get("status") in ("DEACTIVATED", "DELETED", "READY") for r in results)
+        summary_names = ", ".join(f"{r.get('resource_name')} ({r.get('status')})" for r in results)
+        final_status = "DEACTIVATED" if verified_ok else "DEACTIVATE_UNCONFIRMED"
+        _set_status(
+            record,
+            final_status,
+            f"Batch deletion verified for {len(results)} resource(s): {summary_names}.",
+        )
+        return {
+            "status": final_status,
+            "message": f"Batch deletion applied and verified for {len(results)} resource(s): {summary_names}.",
+            "results": results,
+        }
+
     verifier = VERIFIERS.get(record["resource_type"])
     if not verifier:
         return {
@@ -3740,17 +4292,27 @@ def list_taas_resources(
     records = _find_records(project_id=project_id)
     prov_filter = (provider or ACTIVE_PROVIDER_CONTEXT.get() or "").strip().lower() or None
 
-    # Group all request records by (project_id, resource_type, resource_name)
+    # Group all request records by canonical Terraform address so renamed/sync records don't duplicate
     grouped: dict[tuple, list[dict]] = {}
     for r in records:
-        key = (r.get("project_id"), r.get("resource_type"), r.get("resource_name"))
+        if r.get("is_batch"):
+            continue
+        r_type = r.get("resource_type") or ""
+        r_name = r.get("resource_name") or ""
+        exp_addr = (r.get("expected_address") or "").strip()
+        if not exp_addr and r_type in SUPPORTED_RESOURCES and r_name:
+            try:
+                exp_addr = _resolve_expected_address(r_type, r_name, r)
+            except Exception:
+                exp_addr = ""
+        key = (r.get("project_id"), r_type, exp_addr or r_name)
         grouped.setdefault(key, []).append(r)
 
     active_resources = []
     ACTIVE_STATUSES = {"READY", "APPLIED"}
     INACTIVE_STATUSES = {"DEACTIVATED", "DEACTIVATE_UNCONFIRMED"}
 
-    for (p_id, r_type, r_name), rec_list in grouped.items():
+    for (p_id, r_type, _canon_key), rec_list in grouped.items():
         res_provider = SUPPORTED_RESOURCES.get(r_type or "", {}).get("provider", "gcp")
         if prov_filter and prov_filter != "all" and res_provider != prov_filter:
             continue
@@ -3768,6 +4330,18 @@ def list_taas_resources(
 
         status = latest_valid_record.get("status")
         if status in ACTIVE_STATUSES or (include_deactivated and status in INACTIVE_STATUSES):
+            r_name = latest_valid_record.get("resource_name")
+            # Prefer user-provided display name if latest record is an auto-sync fallback
+            if latest_valid_record.get("status_message") == "Synced from authoritative GCS Terraform state.":
+                for cand in rec_list:
+                    cand_name = cand.get("resource_name")
+                    if (
+                        cand.get("status") in ACTIVE_STATUSES
+                        and cand.get("status_message") != "Synced from authoritative GCS Terraform state."
+                        and cand_name
+                    ):
+                        r_name = cand_name
+                        break
             res_item = {
                 "project_id": p_id,
                 "provider": res_provider,
@@ -4595,37 +5169,41 @@ def lookup_terraform_docs(resource_type: str, query: str | None = None) -> dict:
     }
 
 
-STARTER_FILE_MAP = {
-    "bucket.tf": STARTERS_DIR / "gcp" / "storage_bucket" / "bucket.tf",
-    "dataset.tf": STARTERS_DIR / "gcp" / "bigquery_dataset" / "dataset.tf",
-    "table.tf": STARTERS_DIR / "gcp" / "bigquery_table" / "table.tf",
-    "topic.tf": STARTERS_DIR / "gcp" / "pubsub_topic" / "topic.tf",
-    "subscription.tf": STARTERS_DIR / "gcp" / "pubsub_subscription" / "subscription.tf",
-    "compute.tf": STARTERS_DIR / "gcp" / "compute_instance" / "compute.tf",
-    "function.tf": STARTERS_DIR / "gcp" / "cloud_run_function" / "function.tf",
-    "function.py": STARTERS_DIR / "gcp" / "cloud_run_function" / "src" / "main.py",
-    "sql.tf": STARTERS_DIR / "gcp" / "cloud_sql_instance" / "sql.tf",
-    "main.tf": COMMON_STARTER_DIR / "main.tf",
-    "variables.tf": COMMON_STARTER_DIR / "variables.tf",
+STARTER_REL_MAP = {
+    "bucket.tf": ("gcp", "storage_bucket", "bucket.tf"),
+    "dataset.tf": ("gcp", "bigquery_dataset", "dataset.tf"),
+    "table.tf": ("gcp", "bigquery_table", "table.tf"),
+    "topic.tf": ("gcp", "pubsub_topic", "topic.tf"),
+    "subscription.tf": ("gcp", "pubsub_subscription", "subscription.tf"),
+    "compute.tf": ("gcp", "compute_instance", "compute.tf"),
+    "function.tf": ("gcp", "cloud_run_function", "function.tf"),
+    "function.py": ("gcp", "cloud_run_function", "src", "main.py"),
+    "sql.tf": ("gcp", "cloud_sql_instance", "sql.tf"),
+    "main.tf": ("gcp", "common", "main.tf"),
+    "variables.tf": ("gcp", "common", "variables.tf"),
 }
 
-AWS_STARTER_FILE_MAP = {
-    "ec2.tf": STARTERS_DIR / "aws" / "ec2_instance" / "ec2.tf",
-    "s3.tf": STARTERS_DIR / "aws" / "s3_bucket" / "s3.tf",
-    "glue_database.tf": STARTERS_DIR / "aws" / "glue_database" / "glue_database.tf",
-    "glue_table.tf": STARTERS_DIR / "aws" / "glue_table" / "glue_table.tf",
-    "sns.tf": STARTERS_DIR / "aws" / "sns_topic" / "sns.tf",
-    "sns_subscription.tf": STARTERS_DIR / "aws" / "sns_subscription" / "sns_subscription.tf",
-    "main.tf": AWS_COMMON_STARTER_DIR / "main.tf",
-    "variables.tf": AWS_COMMON_STARTER_DIR / "variables.tf",
+AWS_STARTER_REL_MAP = {
+    "ec2.tf": ("aws", "ec2_instance", "ec2.tf"),
+    "s3.tf": ("aws", "s3_bucket", "s3.tf"),
+    "glue_database.tf": ("aws", "glue_database", "glue_database.tf"),
+    "glue_table.tf": ("aws", "glue_table", "glue_table.tf"),
+    "sns.tf": ("aws", "sns_topic", "sns.tf"),
+    "sns_subscription.tf": ("aws", "sns_subscription", "sns_subscription.tf"),
+    "main.tf": ("aws", "common", "main.tf"),
+    "variables.tf": ("aws", "common", "variables.tf"),
 }
+
+STARTER_FILE_MAP = {k: STARTERS_DIR.joinpath(*v) for k, v in STARTER_REL_MAP.items()}
+AWS_STARTER_FILE_MAP = {k: STARTERS_DIR.joinpath(*v) for k, v in AWS_STARTER_REL_MAP.items()}
 
 
 def read_artifact_code(file_name: str | None = None, provider: str | None = None) -> dict:
     """Read Terraform configuration files before planning.
 
     Already-created artifacts are pulled from `artifacts/<provider>/`.
-    Files not yet created in `artifacts/<provider>/` are pulled from `terraform_starters/`.
+    Files not yet created in `artifacts/<provider>/` are pulled from GCS `terraform_starters/`
+    (auto-seeded from bundled starters on first run).
 
     Args:
         file_name: Optional file name (e.g. 'bucket.tf', 'ec2.tf', 's3.tf', 'sns.tf', 'sns_subscription.tf').
@@ -4646,12 +5224,15 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
     ):
         prov = "aws"
     artifacts_dir = _artifacts_dir_for_provider(prov)
-    starter_map = AWS_STARTER_FILE_MAP if prov == "aws" else STARTER_FILE_MAP
+    _pull_artifacts_from_gcs(prov)
+    starters_root = _ensure_starters_synced_from_gcs()
+    starter_rel_map = AWS_STARTER_REL_MAP if prov == "aws" else STARTER_REL_MAP
 
     if file_name and file_name.strip().lower() not in ("all", "*"):
         clean_name = Path(file_name.strip()).name
         artifact_path = artifacts_dir / clean_name
-        starter_path = starter_map.get(clean_name)
+        rel_parts = starter_rel_map.get(clean_name)
+        starter_path = _get_starter_file(*rel_parts) if rel_parts else None
 
         if artifact_path.is_file():
             content = artifact_path.read_text(encoding="utf-8")
@@ -4659,7 +5240,7 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
             resolved_path = str(artifact_path.resolve())
         elif starter_path and starter_path.is_file():
             content = starter_path.read_text(encoding="utf-8")
-            source = str(starter_path.relative_to(PROJECT_ROOT)).replace("\\", "/")
+            source = f"terraform_starters/{'/'.join(rel_parts)}"
             resolved_path = str(starter_path.resolve())
         else:
             return {
@@ -4678,14 +5259,16 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
         }
 
     # Build combined dictionary of all standard files:
-    # 1. Start with all starter templates from terraform_starters/
+    # 1. Start with all starter templates from GCS-synced terraform_starters/
     # 2. Override with any already-created files in artifacts/<provider>/
     files_content: dict[str, str] = {}
     file_details: dict[str, dict] = {}
 
-    for fname, starter_path in starter_map.items():
+    for fname, rel_parts in starter_rel_map.items():
         artifact_path = artifacts_dir / fname
+        starter_path = _get_starter_file(*rel_parts)
         starter_text = starter_path.read_text(encoding="utf-8") if starter_path.is_file() else ""
+        rel_str = f"terraform_starters/{'/'.join(rel_parts)}"
         if artifact_path.is_file():
             art_text = artifact_path.read_text(encoding="utf-8")
             files_content[fname] = art_text
@@ -4703,7 +5286,7 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
                 "content": starter_text,
                 "starter_content": starter_text,
                 "source": "terraform_starters",
-                "source_path": str(starter_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
+                "source_path": rel_str,
                 "is_artifact": False,
                 "has_resources": False,
             }
@@ -4727,13 +5310,13 @@ def read_artifact_code(file_name: str | None = None, provider: str | None = None
         "status": "SUCCESS",
         "provider": prov,
         "artifact_directory": str(artifacts_dir.resolve()),
-        "starters_directory": str(STARTERS_DIR.resolve()),
+        "starters_directory": str(starters_root.resolve()),
         "file_count": len(files_content),
         "files": files_content,
         "file_details": file_details,
         "message": (
             f"Loaded {len(files_content)} {prov.upper()} Terraform file(s) "
-            f"(created files from 'artifacts/{prov}', starter templates from 'terraform_starters')."
+            f"(created files from 'artifacts/{prov}', starter templates from GCS 'terraform_starters')."
         ),
     }
 
@@ -4915,6 +5498,7 @@ def update_artifact_code(
 
     target_dir = _artifacts_dir_for_provider(inferred_prov)
     target_dir.mkdir(parents=True, exist_ok=True)
+    _pull_artifacts_from_gcs(inferred_prov)
     project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "solar-dialect-264808").strip()
     if inferred_prov == "aws":
         location = _normalize_aws_region(os.getenv("AWS_DEFAULT_REGION") or "ap-south-1")
@@ -4971,6 +5555,7 @@ def update_artifact_code(
         fmt_status = "formatted with terraform fmt" if fmt_res.get("returncode") == 0 else "saved (terraform fmt skipped)"
 
     updated_text = target_path.read_text(encoding="utf-8")
+    _sync_artifacts_to_gcs(inferred_prov, project_id=project_id)
     return {
         "status": "SUCCESS",
         "provider": inferred_prov,

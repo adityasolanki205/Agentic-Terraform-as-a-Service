@@ -1381,6 +1381,8 @@ export default function StudioApp() {
   const [loadingResources, setLoadingResources] = useState(false)
   const [resourceFilter, setResourceFilter] = useState('all')
   const [resourceSearch, setResourceSearch] = useState('')
+  const [resourceSelectMode, setResourceSelectMode] = useState(false)
+  const [selectedResourceKeys, setSelectedResourceKeys] = useState([])
 
   // 1-Click TaaS Umbrella Accordion & Chat Follow-up State
   const [openUmbrella, setOpenUmbrella] = useState('data')
@@ -1620,6 +1622,8 @@ export default function StudioApp() {
     setEditorDirty(false)
     setEditorStatusMsg('')
     setFileFilter('')
+    setResourceSelectMode(false)
+    setSelectedResourceKeys([])
     await fetchTaasArtifacts(defaultFile, false, nextCloud, false)
     await fetchTaasResources(false, nextCloud)
   }
@@ -1814,6 +1818,11 @@ export default function StudioApp() {
     for (const line of lines) {
       const trimmed = line.trim()
       if (trimmed.startsWith('# ') && (trimmed.includes('will be ') || trimmed.includes('must be '))) {
+        if (insideResource) {
+          kept.push('  }')
+          kept.push('')
+          insideResource = false
+        }
         kept.push(trimmed)
       } else if (/^[+-~]?\s*resource\s+"[^"]+"\s+"[^"]+"\s*\{/.test(trimmed)) {
         kept.push(trimmed)
@@ -2126,6 +2135,143 @@ export default function StudioApp() {
         {
           role: 'assistant',
           content: `Error deactivating \`${category}.${resourceName}\`: ${err.response?.data?.detail || err.message}`
+        }
+      ])
+    } finally {
+      setLoadingResources(false)
+      setRunningPlanOrApply(false)
+      setTaasLoading(false)
+    }
+  }
+
+  const getResourceSelectionKey = (category, item) =>
+    `${category}::${item.tf_name || item.cloud_name}::${item.dataset_id || item.database_name || ''}`
+
+  const visibleActiveEntries = Object.entries(taasResources.active || {})
+    .filter(([category]) => (CATEGORY_METADATA[category]?.provider || 'gcp') === selectedCloud)
+    .flatMap(([category, items]) =>
+      (items || [])
+        .filter(
+          (item) =>
+            !resourceSearch.trim() ||
+            item.cloud_name?.toLowerCase().includes(resourceSearch.toLowerCase())
+        )
+        .map((item) => ({
+          category,
+          item,
+          key: getResourceSelectionKey(category, item)
+        }))
+    )
+
+  const selectedVisibleEntries = visibleActiveEntries.filter((entry) =>
+    selectedResourceKeys.includes(entry.key)
+  )
+  const allVisibleSelected =
+    visibleActiveEntries.length > 0 && selectedVisibleEntries.length === visibleActiveEntries.length
+
+  const toggleResourceSelection = (key) => {
+    setSelectedResourceKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    )
+  }
+
+  const handleToggleResourceSelectMode = () => {
+    setResourceSelectMode((prev) => {
+      if (prev) setSelectedResourceKeys([])
+      return !prev
+    })
+  }
+
+  const handleToggleSelectAllResources = () => {
+    const visibleKeys = visibleActiveEntries.map((entry) => entry.key)
+    if (visibleKeys.length === 0) return
+    setSelectedResourceKeys((prev) => {
+      const allSelected = visibleKeys.every((k) => prev.includes(k))
+      if (allSelected) {
+        return prev.filter((k) => !visibleKeys.includes(k))
+      }
+      return Array.from(new Set([...prev, ...visibleKeys]))
+    })
+  }
+
+  const handleDeactivateSelectedResources = async () => {
+    const selectedEntries = visibleActiveEntries.filter((entry) =>
+      selectedResourceKeys.includes(entry.key)
+    )
+    if (selectedEntries.length === 0) return
+
+    const previewNames = selectedEntries
+      .slice(0, 4)
+      .map((e) => `\`${e.category}.${e.item.tf_name || e.item.cloud_name}\``)
+      .join(', ')
+    const extraSuffix = selectedEntries.length > 4 ? `, and ${selectedEntries.length - 4} more` : ''
+
+    setLoadingResources(true)
+    setRunningPlanOrApply(true)
+    setTaasLoading(true)
+    updateActiveSessionMessages((prev) => [
+      ...prev,
+      {
+        role: 'user',
+        content: `Deactivate ${selectedEntries.length} selected resource(s) (${previewNames}${extraSuffix}) in 1 Terraform destroy plan`
+      }
+    ])
+
+    try {
+      const res = await axios.post(`${API_BASE}/api/taas/resources/deactivate-batch`, {
+        provider: selectedCloud,
+        items: selectedEntries.map(({ category, item }) => ({
+          project_id: item.project_id,
+          resource_category: category,
+          resource_type: item.resource_type,
+          resource_name: item.tf_name || item.cloud_name,
+          dataset_id: item.dataset_id || item.database_name || null
+        }))
+      })
+      const data = res.data
+      if (data.status === 'AWAITING_APPROVAL') {
+        const planObj = data.pending_plan || {
+          plan_id: data.plan_id || data.request_id,
+          request_id: data.request_id || data.plan_id,
+          plan_sha256: data.plan_sha256,
+          status: 'AWAITING_APPROVAL',
+          is_batch: true,
+          batch_count: selectedEntries.length,
+          plan_summary: data.plan_summary
+        }
+        setPendingPlan(planObj)
+        const compactPlan = formatCompactPlanOutput(data.plan_output || data.plan_summary, planObj.plan_summary)
+        updateActiveSessionMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content:
+              `### Batch Deactivation Plan Summary (\`${(planObj.plan_id || '').slice(0, 8)}\`)\n\n` +
+              `- **Resources (${selectedEntries.length}):** ${previewNames}${extraSuffix} (commented out in \`.tf\` artifacts)\n` +
+              `- **Action:** Destroy in ${selectedCloud.toUpperCase()} & remove from remote state in 1 apply\n\n` +
+              `\`\`\`hcl\n${compactPlan}\n\`\`\`\n\n` +
+              `Use the **Approval Gate** below to select **\`apply\`** or **\`dont apply\`**.`
+          }
+        ])
+        setResourceSelectMode(false)
+        setSelectedResourceKeys([])
+      } else {
+        updateActiveSessionMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: `**Batch Deactivation Status (${selectedEntries.length} selected):** ${data.message || data.status}`
+          }
+        ])
+      }
+      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
+      await fetchTaasResources(false, selectedCloud)
+    } catch (err) {
+      updateActiveSessionMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: `Error deactivating selected resources: ${err.response?.data?.detail || err.message}`
         }
       ])
     } finally {
@@ -3213,6 +3359,15 @@ export default function StudioApp() {
                         <div className="filter-pills-group">
                           <span className="filter-pill-btn active">Active ({taasResources.active_count || 0})</span>
                         </div>
+                        <button
+                          type="button"
+                          className={`resource-select-toggle-btn ${resourceSelectMode ? 'active' : ''}`}
+                          onClick={handleToggleResourceSelectMode}
+                          disabled={(!resourceSelectMode && visibleActiveEntries.length === 0) || loadingResources || runningPlanOrApply}
+                          title={resourceSelectMode ? 'Exit selection mode' : 'Select multiple resources to delete'}
+                        >
+                          {resourceSelectMode ? 'Cancel' : 'Select'}
+                        </button>
                         <div className="resource-search-input">
                           <Search size={13} />
                           <input
@@ -3223,6 +3378,34 @@ export default function StudioApp() {
                           />
                         </div>
                       </div>
+
+                      {resourceSelectMode && (
+                        <div className="resources-bulk-bar">
+                          <div className="bulk-bar-left">
+                            <button
+                              type="button"
+                              className="bulk-select-all-btn"
+                              onClick={handleToggleSelectAllResources}
+                              disabled={visibleActiveEntries.length === 0 || loadingResources || runningPlanOrApply}
+                            >
+                              {allVisibleSelected ? 'Deselect All' : `Select All (${visibleActiveEntries.length})`}
+                            </button>
+                            <span className="bulk-selected-count">
+                              {selectedVisibleEntries.length} selected
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="bulk-delete-btn"
+                            onClick={handleDeactivateSelectedResources}
+                            disabled={selectedVisibleEntries.length === 0 || loadingResources || runningPlanOrApply}
+                            title="Delete all selected resources in one Terraform plan"
+                          >
+                            <Trash2 size={13} />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      )}
 
                       <div className="resource-groups-scroll">
                         {Object.entries(taasResources.active || {})
@@ -3250,36 +3433,55 @@ export default function StudioApp() {
                                   <p className="empty-text">No active resources deployed in <code>{meta.file}</code></p>
                                 ) : (
                                   <div className="resource-list">
-                                    {filteredItems.map((item, i) => (
-                                      <div key={i} className="resource-row-item">
-                                        <div className="res-item-left">
-                                          <div className="res-top-line">
-                                            <span className="live-status-dot" />
-                                            <span className="res-cloud-title">{item.cloud_name}</span>
-                                            <code className="res-tf-chip">{meta.file}</code>
-                                          </div>
-                                          <span className="res-meta-line">
-                                            {activeAccountLabel}: <strong>{selectedCloud === 'aws' ? AWS_ACCOUNT_ID : (item.project_id || GCP_PROJECT_ID)}</strong>
-                                          </span>
-                                        </div>
-                                        <button
-                                          type="button"
-                                          className="deactivate-btn"
-                                          onClick={() =>
-                                            handleDeactivateResource(
-                                              category,
-                                              item.tf_name,
-                                              item.dataset_id || item.database_name || null
-                                            )
-                                          }
-                                          disabled={loadingResources || runningPlanOrApply}
-                                          title="Deactivate resource"
-                                          aria-label="Deactivate resource"
+                                    {filteredItems.map((item, i) => {
+                                      const itemKey = getResourceSelectionKey(category, item)
+                                      const isSelected = resourceSelectMode && selectedResourceKeys.includes(itemKey)
+                                      return (
+                                        <div
+                                          key={itemKey || i}
+                                          className={`resource-row-item ${resourceSelectMode ? 'selectable' : ''} ${isSelected ? 'selected' : ''}`}
+                                          onClick={resourceSelectMode ? () => toggleResourceSelection(itemKey) : undefined}
+                                          role={resourceSelectMode ? 'checkbox' : undefined}
+                                          aria-checked={resourceSelectMode ? isSelected : undefined}
                                         >
-                                          <Trash2 size={14} />
-                                        </button>
-                                      </div>
-                                    ))}
+                                          <div className="res-item-row-lead">
+                                            {resourceSelectMode && (
+                                              <span className={`res-select-checkbox ${isSelected ? 'checked' : ''}`}>
+                                                {isSelected && <Check size={11} />}
+                                              </span>
+                                            )}
+                                            <div className="res-item-left">
+                                              <div className="res-top-line">
+                                                <span className="live-status-dot" />
+                                                <span className="res-cloud-title">{item.cloud_name}</span>
+                                                <code className="res-tf-chip">{meta.file}</code>
+                                              </div>
+                                              <span className="res-meta-line">
+                                                {activeAccountLabel}: <strong>{selectedCloud === 'aws' ? AWS_ACCOUNT_ID : (item.project_id || GCP_PROJECT_ID)}</strong>
+                                              </span>
+                                            </div>
+                                          </div>
+                                          {!resourceSelectMode && (
+                                            <button
+                                              type="button"
+                                              className="deactivate-btn"
+                                              onClick={() =>
+                                                handleDeactivateResource(
+                                                  category,
+                                                  item.tf_name,
+                                                  item.dataset_id || item.database_name || null
+                                                )
+                                              }
+                                              disabled={loadingResources || runningPlanOrApply}
+                                              title="Deactivate resource"
+                                              aria-label="Deactivate resource"
+                                            >
+                                              <Trash2 size={14} />
+                                            </button>
+                                          )}
+                                        </div>
+                                      )
+                                    })}
                                   </div>
                                 )}
                               </div>
@@ -3287,7 +3489,8 @@ export default function StudioApp() {
                           })}
                       </div>
                     </div>
-                  )}
+                  )
+                  }
                 </div>
               )}
             </section>

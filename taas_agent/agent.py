@@ -24,6 +24,7 @@ from .tools import (
     list_taas_resources,
     lookup_terraform_docs,
     plan_deactivate_resource,
+    plan_deactivate_resources_batch,
     plan_recreate_resource,
     plan_resource,
     read_artifact_code,
@@ -127,6 +128,7 @@ if _HAS_ADK:
 
         3. DELETE / DEACTIVATE RESOURCE:
            - When a user asks to delete a resource, call plan_deactivate_resource.
+           - When a user asks to delete multiple resources in one request, call plan_deactivate_resources_batch.
            - Explain to the user that the specific resource block in its shared .tf file
              (dataset.tf, table.tf, bucket.tf, topic.tf, or subscription.tf) under artifacts/gcp
              has been commented out (#) to preserve the configuration for future recreation,
@@ -164,6 +166,7 @@ if _HAS_ADK:
             plan_resource,
             apply_tool,
             plan_deactivate_resource,
+            plan_deactivate_resources_batch,
             plan_recreate_resource,
             verify_resource,
             get_request_status,
