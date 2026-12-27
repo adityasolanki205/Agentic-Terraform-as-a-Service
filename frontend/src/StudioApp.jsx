@@ -1304,6 +1304,56 @@ function DataOpsChartCard({ chart }) {
   )
 }
 
+function GcpLogoIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 -14 256 232" fill="none" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="m170.252 56.819 22.253-22.253 1.483-9.37C153.437-11.677 88.976-7.496 52.42 33.92 42.267 45.423 34.734 59.764 30.717 74.573l7.97-1.123 44.505-7.34 3.436-3.513c19.797-21.742 53.27-24.667 76.128-6.168l7.496.39Z"
+      />
+      <path
+        fill="#4285F4"
+        d="M224.205 73.918a100.249 100.249 0 0 0-30.217-48.722l-31.232 31.232a55.515 55.515 0 0 1 20.379 44.037v5.544c15.35 0 27.797 12.445 27.797 27.796 0 15.352-12.446 27.485-27.797 27.485h-55.671l-5.466 5.934v33.34l5.466 5.231h55.67c39.93.311 72.553-31.494 72.864-71.424a72.303 72.303 0 0 0-31.793-60.453"
+      />
+      <path
+        fill="#34A853"
+        d="M71.87 205.796h55.593V161.29H71.87a27.275 27.275 0 0 1-11.399-2.498l-7.887 2.42-22.409 22.253-1.952 7.574c12.567 9.489 27.9 14.825 43.647 14.757"
+      />
+      <path
+        fill="#FBBC05"
+        d="M71.87 61.425C31.94 61.664-.237 94.228.001 134.159a72.301 72.301 0 0 0 28.222 56.88l32.248-32.246c-13.99-6.322-20.208-22.786-13.887-36.776 6.32-13.99 22.786-20.208 36.775-13.888a27.796 27.796 0 0 1 13.887 13.888l32.248-32.248A72.224 72.224 0 0 0 71.87 61.425"
+      />
+    </svg>
+  )
+}
+
+function AwsLogoIcon({ size = 16 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M17.5 15.2H6.8a4.2 4.2 0 0 1-.4-8.38 5.4 5.4 0 0 1 10.42-1.15A3.85 3.85 0 0 1 17.5 15.2Z"
+        fill="#FFF7ED"
+        stroke="#232F3E"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M4.8 18.2c4.1 2.55 10.1 2.65 14.2 0.15"
+        stroke="#FF9900"
+        strokeWidth="2.0"
+        strokeLinecap="round"
+      />
+      <path
+        d="M16.9 17.5l2.35.65-.5 2.3"
+        stroke="#FF9900"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 export default function StudioApp() {
   // 1. Auth & Service State
   const [authUser, setAuthUser] = useState({
@@ -1863,16 +1913,18 @@ export default function StudioApp() {
   const handleRunTerraformPlan = async () => {
     if (editorDirty) await handleSaveArtifactCode()
     setRunningPlanOrApply(true)
+    const planProv = selectedCloud
     updateActiveSessionMessages((prev) => [
       ...prev,
-      { role: 'user', content: `Run \`terraform plan\` on \`artifacts/${selectedCloud}/${selectedFile}\`` }
+      { role: 'user', provider: planProv, content: `Run \`terraform plan\` on \`artifacts/${planProv}/${selectedFile}\`` }
     ])
     try {
       const res = await axios.post(`${API_BASE}/api/taas/plan`, {
         file_name: selectedFile,
-        provider: selectedCloud
+        provider: planProv
       })
       const data = res.data
+      const respProv = data.provider || data.active_provider || planProv
       if (data.status === 'AWAITING_APPROVAL') {
         const planObj = data.pending_plan || {
           plan_id: data.plan_id || data.request_id,
@@ -1887,6 +1939,7 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: respProv,
             content:
               `### Terraform Plan Summary (\`${(planObj.plan_id || '').slice(0, 8)}\`)\n\n` +
               `\`\`\`hcl\n${compactPlan}\n\`\`\`\n\n` +
@@ -1898,15 +1951,16 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: respProv,
             content: `### Plan Status: \`${data.status}\`\n\n${data.message || ''}\n\n\`\`\`\n${data.details || ''}\n\`\`\``
           }
         ])
       }
-      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
+      await fetchTaasArtifacts(selectedFile, false, planProv)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: `Error running terraform plan: ${err.response?.data?.detail || err.message}` }
+        { role: 'assistant', provider: planProv, content: `Error running terraform plan: ${err.response?.data?.detail || err.message}` }
       ])
     } finally {
       setRunningPlanOrApply(false)
@@ -1916,9 +1970,10 @@ export default function StudioApp() {
   const handleConfirmPlanDecision = async () => {
     if (!pendingPlan) return
     setRunningPlanOrApply(true)
+    const reqProv = pendingPlan.provider || selectedCloud
     updateActiveSessionMessages((prev) => [
       ...prev,
-      { role: 'user', content: `Approval Gate Decision: **${approvalDecision}** for plan \`${(pendingPlan.plan_id || '').slice(0, 8)}\`` }
+      { role: 'user', provider: reqProv, content: `Approval Gate Decision: **${approvalDecision}** for plan \`${(pendingPlan.plan_id || '').slice(0, 8)}\`` }
     ])
     try {
       const res = await axios.post(`${API_BASE}/api/taas/approve`, {
@@ -1926,16 +1981,17 @@ export default function StudioApp() {
         plan_id: pendingPlan.plan_id,
         request_id: pendingPlan.request_id || pendingPlan.plan_id,
         plan_sha256: pendingPlan.plan_sha256,
-        provider: selectedCloud
+        provider: reqProv
       })
       const data = res.data
-      const decisionProv = data.provider || selectedCloud
+      const decisionProv = data.provider || reqProv
       if (data.status === 'SUCCESS') {
         const compactApply = formatCompactApplyOutput(data.apply_output)
         updateActiveSessionMessages((prev) => [
           ...prev,
           {
             role: 'assistant',
+            provider: decisionProv,
             content:
               `### Terraform Apply Succeeded (\`${(data.plan_id || '').slice(0, 8)}\`)\n\n${data.message}\n\n` +
               `\`\`\`\n${compactApply}\n\`\`\``
@@ -1945,14 +2001,14 @@ export default function StudioApp() {
       } else if (data.status === 'CANCELLED') {
         updateActiveSessionMessages((prev) => [
           ...prev,
-          { role: 'assistant', content: `### Plan Cancelled (\`${(data.plan_id || '').slice(0, 8)}\`)\n\n${data.message}` }
+          { role: 'assistant', provider: decisionProv, content: `### Plan Cancelled (\`${(data.plan_id || '').slice(0, 8)}\`)\n\n${data.message}` }
         ])
         setPendingPlan(null)
       } else {
         const errDetail = data.details ? `\n\n\`\`\`\n${data.details}\n\`\`\`` : ''
         updateActiveSessionMessages((prev) => [
           ...prev,
-          { role: 'assistant', content: `### Apply Status: \`${data.status}\`\n\n${data.message || ''}${errDetail}` }
+          { role: 'assistant', provider: decisionProv, content: `### Apply Status: \`${data.status}\`\n\n${data.message || ''}${errDetail}` }
         ])
         if (data.status === 'BLOCKED') {
           setPendingPlan(null)
@@ -1978,7 +2034,7 @@ export default function StudioApp() {
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: `Error confirming plan: ${err.response?.data?.detail || err.message}` }
+        { role: 'assistant', provider: reqProv, content: `Error confirming plan: ${err.response?.data?.detail || err.message}` }
       ])
     } finally {
       setRunningPlanOrApply(false)
@@ -1988,10 +2044,16 @@ export default function StudioApp() {
   const handleChatSend = async (customPrompt = null) => {
     const targetService = selectedService
     const targetSessionId = activeSessionId
+    const targetCloud = selectedCloud
     const promptText = (customPrompt ?? (inputByService[targetService] || '')).trim()
     if (!promptText || loadingByService[targetService]) return
 
-    updateSessionMessages(targetSessionId, (prev) => [...prev, { role: 'user', content: promptText }])
+    updateSessionMessages(targetSessionId, (prev) => [
+      ...prev,
+      targetService === 'taas'
+        ? { role: 'user', provider: targetCloud, content: promptText }
+        : { role: 'user', content: promptText }
+    ])
     if (!customPrompt) {
       setInputByService((prev) => ({ ...prev, [targetService]: '' }))
     }
@@ -2034,13 +2096,13 @@ export default function StudioApp() {
       const res = await axios.post(`${API_BASE}/api/taas/chat`, {
         message: outboundMessage,
         session_id: targetSessionId,
-        provider: selectedCloud
+        provider: targetCloud
       })
+      const respCloud = res.data.provider || res.data.active_provider || targetCloud
       updateSessionMessages(targetSessionId, (prev) => [
         ...prev,
-        { role: 'assistant', content: res.data.response || 'Completed.' }
+        { role: 'assistant', provider: respCloud, content: res.data.response || 'Completed.' }
       ])
-      const respCloud = res.data.provider || res.data.active_provider || selectedCloud
       if (respCloud && respCloud !== selectedCloud) {
         setSelectedCloud(respCloud)
       }
@@ -2061,7 +2123,7 @@ export default function StudioApp() {
     } catch (err) {
       updateSessionMessages(targetSessionId, (prev) => [
         ...prev,
-        { role: 'assistant', content: `Error communicating with TaaS Agent: ${err.response?.data?.detail || err.message}` }
+        { role: 'assistant', provider: targetCloud, content: `Error communicating with TaaS Agent: ${err.response?.data?.detail || err.message}` }
       ])
     } finally {
       setServiceLoading('taas', false)
@@ -2069,31 +2131,33 @@ export default function StudioApp() {
   }
 
   const handleOpenResourcePrompt = (item) => {
+    const itemProv = item.provider || selectedCloud
     if (item.defaultFile && artifactFiles[item.defaultFile]) {
       handleSelectArtifactFile(item.defaultFile)
     }
     setPendingOneClickItem(item)
     updateActiveSessionMessages((prev) => [
       ...prev,
-      { role: 'user', content: item.userTrigger },
-      { role: 'assistant', content: item.assistantAsk }
+      { role: 'user', provider: itemProv, content: item.userTrigger },
+      { role: 'assistant', provider: itemProv, content: item.assistantAsk }
     ])
   }
 
   const handleDeactivateResource = async (category, resourceName, datasetId = null) => {
+    const resProv = CATEGORY_METADATA[category]?.provider || selectedCloud
     setLoadingResources(true)
     setRunningPlanOrApply(true)
     setTaasLoading(true)
     updateActiveSessionMessages((prev) => [
       ...prev,
-      { role: 'user', content: `Deactivate \`${category}.${resourceName}\` and generate Terraform destroy plan` }
+      { role: 'user', provider: resProv, content: `Deactivate \`${category}.${resourceName}\` and generate Terraform destroy plan` }
     ])
     try {
       const res = await axios.post(`${API_BASE}/api/taas/resources/deactivate`, {
         resource_category: category,
         resource_name: resourceName,
         dataset_id: datasetId,
-        provider: CATEGORY_METADATA[category]?.provider || selectedCloud
+        provider: resProv
       })
       const data = res.data
       if (data.status === 'AWAITING_APPROVAL') {
@@ -2110,10 +2174,11 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: resProv,
             content:
               `### Deactivation Plan Summary (\`${(planObj.plan_id || '').slice(0, 8)}\`)\n\n` +
               `- **Resource:** \`${category}.${resourceName}\` (commented out in \`.tf\` artifact)\n` +
-              `- **Action:** Destroy in ${selectedCloud.toUpperCase()} & remove from remote state\n\n` +
+              `- **Action:** Destroy in ${resProv.toUpperCase()} & remove from remote state\n\n` +
               `\`\`\`hcl\n${compactPlan}\n\`\`\`\n\n` +
               `Use the **Approval Gate** below to select **\`apply\`** or **\`dont apply\`**.`
           }
@@ -2123,17 +2188,19 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: resProv,
             content: `**Deactivation Status for \`${category}.${resourceName}\`:** ${data.message || data.status}`
           }
         ])
       }
-      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
-      await fetchTaasResources(false, selectedCloud)
+      await fetchTaasArtifacts(selectedFile, false, resProv)
+      await fetchTaasResources(false, resProv)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
+          provider: resProv,
           content: `Error deactivating \`${category}.${resourceName}\`: ${err.response?.data?.detail || err.message}`
         }
       ])
@@ -2206,6 +2273,7 @@ export default function StudioApp() {
       .join(', ')
     const extraSuffix = selectedEntries.length > 4 ? `, and ${selectedEntries.length - 4} more` : ''
 
+    const batchProv = selectedCloud
     setLoadingResources(true)
     setRunningPlanOrApply(true)
     setTaasLoading(true)
@@ -2213,13 +2281,14 @@ export default function StudioApp() {
       ...prev,
       {
         role: 'user',
+        provider: batchProv,
         content: `Deactivate ${selectedEntries.length} selected resource(s) (${previewNames}${extraSuffix}) in 1 Terraform destroy plan`
       }
     ])
 
     try {
       const res = await axios.post(`${API_BASE}/api/taas/resources/deactivate-batch`, {
-        provider: selectedCloud,
+        provider: batchProv,
         items: selectedEntries.map(({ category, item }) => ({
           project_id: item.project_id,
           resource_category: category,
@@ -2245,10 +2314,11 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: batchProv,
             content:
               `### Batch Deactivation Plan Summary (\`${(planObj.plan_id || '').slice(0, 8)}\`)\n\n` +
               `- **Resources (${selectedEntries.length}):** ${previewNames}${extraSuffix} (commented out in \`.tf\` artifacts)\n` +
-              `- **Action:** Destroy in ${selectedCloud.toUpperCase()} & remove from remote state in 1 apply\n\n` +
+              `- **Action:** Destroy in ${batchProv.toUpperCase()} & remove from remote state in 1 apply\n\n` +
               `\`\`\`hcl\n${compactPlan}\n\`\`\`\n\n` +
               `Use the **Approval Gate** below to select **\`apply\`** or **\`dont apply\`**.`
           }
@@ -2260,17 +2330,19 @@ export default function StudioApp() {
           ...prev,
           {
             role: 'assistant',
+            provider: batchProv,
             content: `**Batch Deactivation Status (${selectedEntries.length} selected):** ${data.message || data.status}`
           }
         ])
       }
-      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
-      await fetchTaasResources(false, selectedCloud)
+      await fetchTaasArtifacts(selectedFile, false, batchProv)
+      await fetchTaasResources(false, batchProv)
     } catch (err) {
       updateActiveSessionMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
+          provider: batchProv,
           content: `Error deactivating selected resources: ${err.response?.data?.detail || err.message}`
         }
       ])
@@ -2282,19 +2354,20 @@ export default function StudioApp() {
   }
 
   const handleReactivateResource = async (category, resourceName) => {
+    const resProv = CATEGORY_METADATA[category]?.provider || selectedCloud
     setLoadingResources(true)
     try {
       const res = await axios.post(`${API_BASE}/api/taas/resources/reactivate`, {
         resource_category: category,
         resource_name: resourceName,
-        provider: CATEGORY_METADATA[category]?.provider || selectedCloud
+        provider: resProv
       })
       updateActiveSessionMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: `**Recreation Plan Created for \`${category}.${resourceName}\`:** ${res.data.message || res.data.status}` }
+        { role: 'assistant', provider: resProv, content: `**Recreation Plan Created for \`${category}.${resourceName}\`:** ${res.data.message || res.data.status}` }
       ])
-      await fetchTaasArtifacts(selectedFile, false, selectedCloud)
-      await fetchTaasResources(false, selectedCloud)
+      await fetchTaasArtifacts(selectedFile, false, resProv)
+      await fetchTaasResources(false, resProv)
     } finally {
       setLoadingResources(false)
     }
@@ -2845,7 +2918,7 @@ export default function StudioApp() {
                   className={`cloud-switch-btn ${selectedCloud === 'gcp' ? 'active' : ''}`}
                   onClick={() => handleSelectCloudProvider('gcp')}
                 >
-                  <Cloud size={13} />
+                  <GcpLogoIcon size={15} />
                   <span>GCP</span>
                 </button>
                 <button
@@ -2853,7 +2926,7 @@ export default function StudioApp() {
                   className={`cloud-switch-btn ${selectedCloud === 'aws' ? 'active aws' : ''}`}
                   onClick={() => handleSelectCloudProvider('aws')}
                 >
-                  <Cpu size={13} />
+                  <AwsLogoIcon size={16} />
                   <span>AWS</span>
                 </button>
               </div>
@@ -2885,7 +2958,10 @@ export default function StudioApp() {
 
                   <div className="gemini-center-composer-wrap">
                     <div className="floating-composer gemini-elevated-composer">
-                      <Sparkles size={18} className="composer-lead-icon" />
+                      <span className={`composer-cloud-chip ${selectedCloud}`} title={`Target Cloud: ${activeCloudLabel}`}>
+                        {selectedCloud === 'aws' ? <AwsLogoIcon size={14} /> : <GcpLogoIcon size={13} />}
+                        <span>{selectedCloud.toUpperCase()}</span>
+                      </span>
                       <input
                         type="text"
                         placeholder={`Ask TaaS to create or customize ${activeCloudLabel} infrastructure...`}
@@ -3003,594 +3079,621 @@ export default function StudioApp() {
               ) : (
                 <>
                   <div className="messages-scroll">
-                    {taasMessages.map((msg, idx) => (
-                      <div key={idx} className={`chat-bubble-row ${msg.role}`}>
-                        <div className="bubble-avatar">
-                          {msg.role === 'user' ? <User size={15} /> : <Sparkles size={15} />}
-                        </div>
-                        <div className="bubble-card markdown-body">
-                          <ChatMarkdown content={msg.content} />
-                        </div>
-                      </div>
-                    ))}
-                    {(taasLoading || runningPlanOrApply) && (
-                      <div className="chat-bubble-row assistant">
-                        <div className="bubble-avatar"><Sparkles size={15} /></div>
-                        <div className="bubble-card typing-indicator"><ThinkingSpheres /></div>
-                      </div>
-                    )}
-                    <div ref={taasChatEndRef} />
-                  </div>
+                        {taasMessages.map((msg, idx) => {
+                          const msgProv = msg.provider === 'aws' ? 'aws' : msg.provider === 'gcp' ? 'gcp' : null
+                          return (
+                            <div key={idx} className={`chat-bubble-row ${msg.role} ${msgProv ? `cloud-${msgProv}` : ''}`}>
+                              <div className="bubble-avatar">
+                                {msg.role === 'user'
+                                  ? <User size={15} />
+                                  : msgProv === 'aws'
+                                    ? <AwsLogoIcon size={15} />
+                                    : msgProv === 'gcp'
+                                      ? <GcpLogoIcon size={15} />
+                                      : <Sparkles size={15} />}
+                              </div>
+                              <div className="bubble-card markdown-body">
+                                {msg.role === 'assistant' && msgProv && (
+                                  <div className={`msg-cloud-badge ${msgProv}`}>
+                                    {msgProv === 'aws' ? <AwsLogoIcon size={13} /> : <GcpLogoIcon size={12} />}
+                                    <span>{msgProv.toUpperCase()}</span>
+                                  </div>
+                                )}
+                                <ChatMarkdown content={msg.content} />
+                              </div>
+                            </div>
+                          )
+                        })}
+                        {(taasLoading || runningPlanOrApply) && (
+                          <div className={`chat-bubble-row assistant cloud-${selectedCloud}`}>
+                            <div className="bubble-avatar">
+                              {selectedCloud === 'aws' ? <AwsLogoIcon size={15} /> : <GcpLogoIcon size={15} />}
+                            </div>
+                              <div className="bubble-card typing-indicator">
+                                <div className={`msg-cloud-badge ${selectedCloud}`}>
+                                  {selectedCloud === 'aws' ? <AwsLogoIcon size={13} /> : <GcpLogoIcon size={12} />}
+                                  <span>{selectedCloud.toUpperCase()}</span>
+                                </div>
+                                <ThinkingSpheres />
+                              </div>
+                            </div>
+                            )}
+                            <div ref={taasChatEndRef} />
+                          </div>
 
                   {approvalGateNode}
 
-                  <div className="floating-composer-wrap">
-                    <div className="floating-composer">
-                      <input
-                        type="text"
-                        placeholder={`Ask TaaS to create or customize ${activeCloudLabel} infrastructure...`}
-                        value={taasInput}
-                        onChange={(e) => setTaasInput(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
-                        disabled={taasLoading || runningPlanOrApply}
-                      />
-                      <button
-                        className="composer-send-btn"
-                        onClick={() => handleChatSend()}
-                        disabled={taasLoading || runningPlanOrApply || !taasInput.trim()}
-                      >
-                        <Send size={16} />
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </section>
-
-            {/* CURSOR DRAG SPLITTER */}
-            {!panelCollapsed && (
-              <div
-                className={`antigravity-resize-splitter ${isDraggingPanel ? 'dragging' : ''}`}
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  setIsDraggingPanel(true)
-                }}
-                onDoubleClick={() => setPanelWidthPct(54)}
-                title="Drag to resize panel"
-              >
-                <div className="splitter-grip-bar" />
-              </div>
-            )}
-
-            {/* RIGHT PANE: Code, Active Resources + State Badge */}
-            <section
-              className={`antigravity-side-panel ${panelCollapsed ? 'size-collapsed' : 'size-custom'} ${isDraggingPanel ? 'is-dragging' : ''}`}
-              style={!panelCollapsed ? { width: `${panelWidthPct}%` } : undefined}
-            >
-              {panelCollapsed ? (
-                <div className="collapsed-sidecar-rail">
-                  <button className="rail-icon-btn" onClick={() => setPanelCollapsed(false)} title="Expand Panel">
-                    <PanelRightOpen size={17} />
-                  </button>
-                  <button
-                    className={`rail-icon-btn ${taasRightTab === 'editor' ? 'active' : ''}`}
-                    onClick={() => { setTaasRightTab('editor'); setPanelCollapsed(false) }}
-                    title="Code"
-                  >
-                    <Code2 size={17} />
-                  </button>
-                  <button
-                    className={`rail-icon-btn ${taasRightTab === 'resources' ? 'active' : ''}`}
-                    onClick={() => { setTaasRightTab('resources'); setPanelCollapsed(false); fetchTaasResources() }}
-                    title="Active Resources"
-                  >
-                    <Layers size={17} />
-                  </button>
-                </div>
-              ) : (
-                <div className="floating-workbench-card">
-                  <div className="workbench-header-bar">
-                    <div className="workbench-subtabs">
-                      <button
-                        className={`subtab-btn ${taasRightTab === 'editor' ? 'active' : ''}`}
-                        onClick={() => setTaasRightTab('editor')}
-                      >
-                        <Code2 size={15} />
-                        <span>Code</span>
-                      </button>
-                      <button
-                        className={`subtab-btn ${taasRightTab === 'resources' ? 'active' : ''}`}
-                        onClick={() => {
-                          setTaasRightTab('resources')
-                          fetchTaasResources()
-                        }}
-                      >
-                        <Layers size={15} />
-                        <span>Active Resources ({taasResources.active_count || 0})</span>
-                      </button>
-                    </div>
-
-                    {/* State File Path Badge + Maximize + Minimize Controls on Right Panel */}
-                    <div className="panel-window-controls">
-                      <div className="workbench-state-pill" title="Authoritative GCS Remote State">
-                        <span className="state-dot" />
-                        <span>State: <code>taas/solar-dialect-264808/{selectedCloud}</code></span>
-                      </div>
-                      <button
-                        type="button"
-                        className={`win-ctrl-btn ${codeMaximized ? 'active' : ''}`}
-                        onClick={() => setCodeMaximized((v) => !v)}
-                        title={codeMaximized ? 'Restore split view' : 'Maximize panel'}
-                        aria-label={codeMaximized ? 'Restore split view' : 'Maximize panel'}
-                      >
-                        {codeMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-                      </button>
-                      <button
-                        type="button"
-                        className="win-ctrl-btn"
-                        onClick={() => {
-                          setCodeMaximized(false)
-                          setPanelCollapsed(true)
-                        }}
-                        title="Minimize Panel"
-                        aria-label="Minimize Panel"
-                      >
-                        <PanelRightClose size={15} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {taasRightTab === 'editor' && (
-                    <div className="editor-pane">
-                      <div className="editor-toolbar">
-                        <div className="editor-toolbar-left">
-                          <span className={`source-badge ${currentFileMeta.is_artifact ? 'artifact' : 'starter'}`}>
-                            {currentFileMeta.is_artifact ? 'Artifact' : 'Template'}
-                          </span>
-                          <code
-                            className="editor-path-code"
-                            title={currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
-                          >
-                            {currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
-                          </code>
-                          {editorDirty && <span className="unsaved-pill">● Unsaved</span>}
-                        </div>
-
-                        <div className="editor-actions">
-                          <button
-                            type="button"
-                            className="tool-icon-btn"
-                            onClick={() => handleSyncTerraformState(selectedFile)}
-                            disabled={loadingResources}
-                            title="Sync local HCL files with remote GCS Terraform state"
-                            aria-label="Sync Terraform state"
-                          >
-                            <RefreshCw className={loadingResources ? 'spin' : ''} size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className={`tool-icon-btn ${copiedCode ? 'copied' : ''}`}
-                            onClick={handleCopyEditorCode}
-                            title="Copy file code"
-                            aria-label="Copy code"
-                          >
-                            {copiedCode ? <Check size={14} /> : <Copy size={14} />}
-                          </button>
-                          <button
-                            type="button"
-                            className={`tool-btn secondary mode-toggle-btn ${isEditingCode ? 'active' : ''}`}
-                            onClick={handleToggleEditCode}
-                            title={isEditingCode ? 'Switch to Viewer mode (clean / wrapping)' : 'Edit HCL code'}
-                          >
-                            {isEditingCode ? <Eye size={13} /> : <Pencil size={13} />}
-                            <span>{isEditingCode ? 'View' : 'Edit'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className={`tool-btn primary ${editorDirty ? 'is-dirty' : ''}`}
-                            onClick={handleSaveArtifactCode}
-                            disabled={savingFile}
-                            title="Save edits to artifacts (Ctrl+S)"
-                          >
-                            {savingFile ? <Loader2 className="spin" size={13} /> : <Save size={13} />}
-                            <span>Save</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="tool-btn plan-btn"
-                            onClick={handleRunTerraformPlan}
-                            disabled={runningPlanOrApply}
-                            title="Run Terraform Plan"
-                          >
-                            {runningPlanOrApply ? <Loader2 className="spin" size={13} /> : <Play size={13} />}
-                            <span>Plan</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {editorStatusMsg && <div className="editor-status-banner">{editorStatusMsg}</div>}
-
-                      <div className="editor-workbench-body">
-                        <aside
-                          className="code-file-explorer"
-                          style={{ width: 'max-content', minWidth: `${explorerAutoWidthPx}px` }}
-                        >
-                          <div className="explorer-controls">
-                            <div className="explorer-search-box">
-                              <Search size={13} className="explorer-search-icon" />
-                              <input
-                                type="text"
-                                size={1}
-                                placeholder="Filter files..."
-                                value={fileFilter}
-                                onChange={(e) => setFileFilter(e.target.value)}
-                              />
-                              {fileFilter && (
-                                <button
-                                  type="button"
-                                  className="explorer-clear-btn"
-                                  onClick={() => setFileFilter('')}
-                                  aria-label="Clear filter"
-                                >
-                                  <X size={12} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="explorer-list-scroll">
-                            {explorerArtifacts.length > 0 && (
-                              <div className="explorer-section">
-                                <div className="explorer-section-header">
-                                  <span>ACTIVE ({explorerArtifacts.length})</span>
-                                </div>
-                                {explorerArtifacts.map((f) => (
-                                  <button
-                                    key={f.name}
-                                    type="button"
-                                    className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
-                                    onClick={() => handleSelectArtifactFile(f.name)}
-                                    title={`${f.label} — ${f.desc || 'Active Artifact'}`}
-                                  >
-                                    <span className="status-dot artifact" />
-                                    <FileCode size={13} className="explorer-file-icon" />
-                                    <span className="explorer-file-name">{f.label}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-
-                            {explorerTemplates.length > 0 && (
-                              <div className="explorer-section">
-                                <div className="explorer-section-header">
-                                  <span>TEMPLATES ({explorerTemplates.length})</span>
-                                </div>
-                                {explorerTemplates.map((f) => (
-                                  <button
-                                    key={f.name}
-                                    type="button"
-                                    className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
-                                    onClick={() => handleSelectArtifactFile(f.name)}
-                                    title={`${f.label} — ${f.desc || 'Starter Template'}`}
-                                  >
-                                    <span className="status-dot template" />
-                                    <FileCode size={13} className="explorer-file-icon" />
-                                    <span className="explorer-file-name">{f.label}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-
-                            {explorerArtifacts.length === 0 && explorerTemplates.length === 0 && (
-                              <div className="explorer-empty">No matching files.</div>
-                            )}
-                          </div>
-                        </aside>
-
-                        <div className="editor-code-pane">
-                          {isEditingCode ? (
-                            <textarea
-                              ref={codeTextareaRef}
-                              className="hcl-code-textarea"
-                              wrap="off"
-                              value={editorContent}
-                              onKeyDown={handleEditorKeyDown}
-                              onChange={(e) => {
-                                setEditorContent(e.target.value)
-                                setEditorDirty(true)
-                              }}
-                              spellCheck={false}
+                        <div className="floating-composer-wrap">
+                          <div className="floating-composer">
+                            <span className={`composer-cloud-chip ${selectedCloud}`} title={`Target Cloud: ${activeCloudLabel}`}>
+                              {selectedCloud === 'aws' ? <AwsLogoIcon size={14} /> : <GcpLogoIcon size={13} />}
+                              <span>{selectedCloud.toUpperCase()}</span>
+                            </span>
+                            <input
+                              type="text"
+                              placeholder={`Ask TaaS to create or customize ${activeCloudLabel} infrastructure...`}
+                              value={taasInput}
+                              onChange={(e) => setTaasInput(e.target.value)}
+                              onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
+                              disabled={taasLoading || runningPlanOrApply}
                             />
-                          ) : (
-                            <div className="hcl-code-viewer">
-                              {(editorContent || '').split('\n').map((lineText, idx) => (
-                                <div key={idx} className="hcl-viewer-row">
-                                  <span className="hcl-line-num" aria-hidden="true">{idx + 1}</span>
-                                  <span className="hcl-line-content">{renderHclLineTokens(lineText)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                            <button
+                              className="composer-send-btn"
+                              onClick={() => handleChatSend()}
+                              disabled={taasLoading || runningPlanOrApply || !taasInput.trim()}
+                            >
+                              <Send size={16} />
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      </>
+                    )}
+                  </section>
+
+                  {/* CURSOR DRAG SPLITTER */}
+                  {!panelCollapsed && (
+                    <div
+                      className={`antigravity-resize-splitter ${isDraggingPanel ? 'dragging' : ''}`}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        setIsDraggingPanel(true)
+                      }}
+                      onDoubleClick={() => setPanelWidthPct(54)}
+                      title="Drag to resize panel"
+                    >
+                      <div className="splitter-grip-bar" />
                     </div>
                   )}
 
-                  {taasRightTab === 'resources' && (
-                    <div className="resources-pane">
-                      <div className="resources-hero-banner">
-                        <div className="hero-left">
-                          <div className="hero-icon-circle"><ShieldCheck size={20} /></div>
-                          <div>
-                            <h4>Cloud Infrastructure Inventory ({activeCloudLabel})</h4>
-                            <p>Authoritative GCS State: <code>taas/solar-dialect-264808/{selectedCloud}</code></p>
-                          </div>
-                        </div>
-                        <button className="tool-btn secondary" onClick={() => handleSyncTerraformState(selectedFile)} disabled={loadingResources}>
-                          <RefreshCw className={loadingResources ? 'spin' : ''} size={13} /> Sync State
+                  {/* RIGHT PANE: Code, Active Resources + State Badge */}
+                  <section
+                    className={`antigravity-side-panel ${panelCollapsed ? 'size-collapsed' : 'size-custom'} ${isDraggingPanel ? 'is-dragging' : ''}`}
+                    style={!panelCollapsed ? { width: `${panelWidthPct}%` } : undefined}
+                  >
+                    {panelCollapsed ? (
+                      <div className="collapsed-sidecar-rail">
+                        <button className="rail-icon-btn" onClick={() => setPanelCollapsed(false)} title="Expand Panel">
+                          <PanelRightOpen size={17} />
                         </button>
-                      </div>
-
-                      <div className="resources-summary-grid">
-                        <div className="res-metric-card">
-                          <div className="metric-icon active-bg"><CheckCircle2 size={17} /></div>
-                          <div className="metric-info">
-                            <strong>{taasResources.active_count || 0} Resources</strong>
-                            <span>Active in {activeCloudLabel}</span>
-                          </div>
-                        </div>
-                        <div className="res-metric-card">
-                          <div className="metric-icon project-bg"><Layers size={17} /></div>
-                          <div className="metric-info">
-                            <strong>{activeAccountOrProject}</strong>
-                            <span>{selectedCloud === 'aws' ? 'AWS Account ID' : 'GCP Project'}</span>
-                          </div>
-                        </div>
-                        <div className="res-metric-card">
-                          <div className="metric-icon state-bg"><Cloud size={17} /></div>
-                          <div className="metric-info">
-                            <strong>{activeDefaultRegion}</strong>
-                            <span>{activeCloudLabel} Primary Region</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="resources-filter-bar">
-                        <div className="filter-pills-group">
-                          <span className="filter-pill-btn active">Active ({taasResources.active_count || 0})</span>
-                        </div>
                         <button
-                          type="button"
-                          className={`resource-select-toggle-btn ${resourceSelectMode ? 'active' : ''}`}
-                          onClick={handleToggleResourceSelectMode}
-                          disabled={(!resourceSelectMode && visibleActiveEntries.length === 0) || loadingResources || runningPlanOrApply}
-                          title={resourceSelectMode ? 'Exit selection mode' : 'Select multiple resources to delete'}
+                          className={`rail-icon-btn ${taasRightTab === 'editor' ? 'active' : ''}`}
+                          onClick={() => { setTaasRightTab('editor'); setPanelCollapsed(false) }}
+                          title="Code"
                         >
-                          {resourceSelectMode ? 'Cancel' : 'Select'}
+                          <Code2 size={17} />
                         </button>
-                        <div className="resource-search-input">
-                          <Search size={13} />
-                          <input
-                            type="text"
-                            placeholder="Filter active resources..."
-                            value={resourceSearch}
-                            onChange={(e) => setResourceSearch(e.target.value)}
-                          />
-                        </div>
+                        <button
+                          className={`rail-icon-btn ${taasRightTab === 'resources' ? 'active' : ''}`}
+                          onClick={() => { setTaasRightTab('resources'); setPanelCollapsed(false); fetchTaasResources() }}
+                          title="Active Resources"
+                        >
+                          <Layers size={17} />
+                        </button>
                       </div>
+                    ) : (
+                      <div className="floating-workbench-card">
+                        <div className="workbench-header-bar">
+                          <div className="workbench-subtabs">
+                            <button
+                              className={`subtab-btn ${taasRightTab === 'editor' ? 'active' : ''}`}
+                              onClick={() => setTaasRightTab('editor')}
+                            >
+                              <Code2 size={15} />
+                              <span>Code</span>
+                            </button>
+                            <button
+                              className={`subtab-btn ${taasRightTab === 'resources' ? 'active' : ''}`}
+                              onClick={() => {
+                                setTaasRightTab('resources')
+                                fetchTaasResources()
+                              }}
+                            >
+                              <Layers size={15} />
+                              <span>Active Resources ({taasResources.active_count || 0})</span>
+                            </button>
+                          </div>
 
-                      {resourceSelectMode && (
-                        <div className="resources-bulk-bar">
-                          <div className="bulk-bar-left">
+                          {/* State File Path Badge + Maximize + Minimize Controls on Right Panel */}
+                          <div className="panel-window-controls">
+                            <div className="workbench-state-pill" title="Authoritative GCS Remote State">
+                              <span className="state-dot" />
+                              <span>State: <code>taas/solar-dialect-264808/{selectedCloud}</code></span>
+                            </div>
                             <button
                               type="button"
-                              className="bulk-select-all-btn"
-                              onClick={handleToggleSelectAllResources}
-                              disabled={visibleActiveEntries.length === 0 || loadingResources || runningPlanOrApply}
+                              className={`win-ctrl-btn ${codeMaximized ? 'active' : ''}`}
+                              onClick={() => setCodeMaximized((v) => !v)}
+                              title={codeMaximized ? 'Restore split view' : 'Maximize panel'}
+                              aria-label={codeMaximized ? 'Restore split view' : 'Maximize panel'}
                             >
-                              {allVisibleSelected ? 'Deselect All' : `Select All (${visibleActiveEntries.length})`}
+                              {codeMaximized ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                             </button>
-                            <span className="bulk-selected-count">
-                              {selectedVisibleEntries.length} selected
-                            </span>
+                            <button
+                              type="button"
+                              className="win-ctrl-btn"
+                              onClick={() => {
+                                setCodeMaximized(false)
+                                setPanelCollapsed(true)
+                              }}
+                              title="Minimize Panel"
+                              aria-label="Minimize Panel"
+                            >
+                              <PanelRightClose size={15} />
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            className="bulk-delete-btn"
-                            onClick={handleDeactivateSelectedResources}
-                            disabled={selectedVisibleEntries.length === 0 || loadingResources || runningPlanOrApply}
-                            title="Delete all selected resources in one Terraform plan"
-                          >
-                            <Trash2 size={13} />
-                            <span>Delete</span>
-                          </button>
                         </div>
-                      )}
 
-                      <div className="resource-groups-scroll">
-                        {Object.entries(taasResources.active || {})
-                          .filter(([category]) => {
-                            const catProv = CATEGORY_METADATA[category]?.provider || 'gcp'
-                            return catProv === selectedCloud
-                          })
-                          .sort(([, aItems], [, bItems]) => (bItems?.length || 0) - (aItems?.length || 0))
-                          .map(([category, items]) => {
-                            const meta = CATEGORY_METADATA[category] || { label: category.toUpperCase(), file: `${category}.tf`, icon: Cloud }
-                            const IconComp = meta.icon
-                            const filteredItems = (items || []).filter((item) =>
-                              !resourceSearch.trim() || item.cloud_name?.toLowerCase().includes(resourceSearch.toLowerCase())
-                            )
-                            return (
-                              <div key={category} className="resource-category-card">
-                                <div className="cat-header">
-                                  <div className="cat-title-wrap">
-                                    <span className="cat-service-badge"><IconComp size={15} /></span>
-                                    <strong>{meta.label}</strong>
+                        {taasRightTab === 'editor' && (
+                          <div className="editor-pane">
+                            <div className="editor-toolbar">
+                              <div className="editor-toolbar-left">
+                                <span className={`source-badge ${currentFileMeta.is_artifact ? 'artifact' : 'starter'}`}>
+                                  {currentFileMeta.is_artifact ? 'Artifact' : 'Template'}
+                                </span>
+                                <code
+                                  className="editor-path-code"
+                                  title={currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
+                                >
+                                  {currentFileMeta.source_path || `terraform_starters/${selectedFile}`}
+                                </code>
+                                {editorDirty && <span className="unsaved-pill">● Unsaved</span>}
+                              </div>
+
+                              <div className="editor-actions">
+                                <button
+                                  type="button"
+                                  className="tool-icon-btn"
+                                  onClick={() => handleSyncTerraformState(selectedFile)}
+                                  disabled={loadingResources}
+                                  title="Sync local HCL files with remote GCS Terraform state"
+                                  aria-label="Sync Terraform state"
+                                >
+                                  <RefreshCw className={loadingResources ? 'spin' : ''} size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`tool-icon-btn ${copiedCode ? 'copied' : ''}`}
+                                  onClick={handleCopyEditorCode}
+                                  title="Copy file code"
+                                  aria-label="Copy code"
+                                >
+                                  {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`tool-btn secondary mode-toggle-btn ${isEditingCode ? 'active' : ''}`}
+                                  onClick={handleToggleEditCode}
+                                  title={isEditingCode ? 'Switch to Viewer mode (clean / wrapping)' : 'Edit HCL code'}
+                                >
+                                  {isEditingCode ? <Eye size={13} /> : <Pencil size={13} />}
+                                  <span>{isEditingCode ? 'View' : 'Edit'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`tool-btn primary ${editorDirty ? 'is-dirty' : ''}`}
+                                  onClick={handleSaveArtifactCode}
+                                  disabled={savingFile}
+                                  title="Save edits to artifacts (Ctrl+S)"
+                                >
+                                  {savingFile ? <Loader2 className="spin" size={13} /> : <Save size={13} />}
+                                  <span>Save</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tool-btn plan-btn"
+                                  onClick={handleRunTerraformPlan}
+                                  disabled={runningPlanOrApply}
+                                  title="Run Terraform Plan"
+                                >
+                                  {runningPlanOrApply ? <Loader2 className="spin" size={13} /> : <Play size={13} />}
+                                  <span>Plan</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {editorStatusMsg && <div className="editor-status-banner">{editorStatusMsg}</div>}
+
+                            <div className="editor-workbench-body">
+                              <aside
+                                className="code-file-explorer"
+                                style={{ width: 'max-content', minWidth: `${explorerAutoWidthPx}px` }}
+                              >
+                                <div className="explorer-controls">
+                                  <div className="explorer-search-box">
+                                    <Search size={13} className="explorer-search-icon" />
+                                    <input
+                                      type="text"
+                                      size={1}
+                                      placeholder="Filter files..."
+                                      value={fileFilter}
+                                      onChange={(e) => setFileFilter(e.target.value)}
+                                    />
+                                    {fileFilter && (
+                                      <button
+                                        type="button"
+                                        className="explorer-clear-btn"
+                                        onClick={() => setFileFilter('')}
+                                        aria-label="Clear filter"
+                                      >
+                                        <X size={12} />
+                                      </button>
+                                    )}
                                   </div>
-                                  <span className={`count-badge ${filteredItems.length === 0 ? 'zero' : ''}`}>{filteredItems.length} active</span>
                                 </div>
-                                {filteredItems.length === 0 ? (
-                                  <p className="empty-text">No active resources deployed in <code>{meta.file}</code></p>
-                                ) : (
-                                  <div className="resource-list">
-                                    {filteredItems.map((item, i) => {
-                                      const itemKey = getResourceSelectionKey(category, item)
-                                      const isSelected = resourceSelectMode && selectedResourceKeys.includes(itemKey)
-                                      return (
-                                        <div
-                                          key={itemKey || i}
-                                          className={`resource-row-item ${resourceSelectMode ? 'selectable' : ''} ${isSelected ? 'selected' : ''}`}
-                                          onClick={resourceSelectMode ? () => toggleResourceSelection(itemKey) : undefined}
-                                          role={resourceSelectMode ? 'checkbox' : undefined}
-                                          aria-checked={resourceSelectMode ? isSelected : undefined}
+
+                                <div className="explorer-list-scroll">
+                                  {explorerArtifacts.length > 0 && (
+                                    <div className="explorer-section">
+                                      <div className="explorer-section-header">
+                                        <span>ACTIVE ({explorerArtifacts.length})</span>
+                                      </div>
+                                      {explorerArtifacts.map((f) => (
+                                        <button
+                                          key={f.name}
+                                          type="button"
+                                          className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
+                                          onClick={() => handleSelectArtifactFile(f.name)}
+                                          title={`${f.label} — ${f.desc || 'Active Artifact'}`}
                                         >
-                                          <div className="res-item-row-lead">
-                                            {resourceSelectMode && (
-                                              <span className={`res-select-checkbox ${isSelected ? 'checked' : ''}`}>
-                                                {isSelected && <Check size={11} />}
-                                              </span>
-                                            )}
-                                            <div className="res-item-left">
-                                              <div className="res-top-line">
-                                                <span className="live-status-dot" />
-                                                <span className="res-cloud-title">{item.cloud_name}</span>
-                                                <code className="res-tf-chip">{meta.file}</code>
-                                              </div>
-                                              <span className="res-meta-line">
-                                                {activeAccountLabel}: <strong>{selectedCloud === 'aws' ? AWS_ACCOUNT_ID : (item.project_id || GCP_PROJECT_ID)}</strong>
-                                              </span>
-                                            </div>
-                                          </div>
-                                          {!resourceSelectMode && (
-                                            <button
-                                              type="button"
-                                              className="deactivate-btn"
-                                              onClick={() =>
-                                                handleDeactivateResource(
-                                                  category,
-                                                  item.tf_name,
-                                                  item.dataset_id || item.database_name || null
-                                                )
-                                              }
-                                              disabled={loadingResources || runningPlanOrApply}
-                                              title="Deactivate resource"
-                                              aria-label="Deactivate resource"
-                                            >
-                                              <Trash2 size={14} />
-                                            </button>
-                                          )}
-                                        </div>
-                                      )
-                                    })}
+                                          <span className="status-dot artifact" />
+                                          <FileCode size={13} className="explorer-file-icon" />
+                                          <span className="explorer-file-name">{f.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {explorerTemplates.length > 0 && (
+                                    <div className="explorer-section">
+                                      <div className="explorer-section-header">
+                                        <span>TEMPLATES ({explorerTemplates.length})</span>
+                                      </div>
+                                      {explorerTemplates.map((f) => (
+                                        <button
+                                          key={f.name}
+                                          type="button"
+                                          className={`explorer-file-row ${selectedFile === f.name ? 'selected' : ''}`}
+                                          onClick={() => handleSelectArtifactFile(f.name)}
+                                          title={`${f.label} — ${f.desc || 'Starter Template'}`}
+                                        >
+                                          <span className="status-dot template" />
+                                          <FileCode size={13} className="explorer-file-icon" />
+                                          <span className="explorer-file-name">{f.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {explorerArtifacts.length === 0 && explorerTemplates.length === 0 && (
+                                    <div className="explorer-empty">No matching files.</div>
+                                  )}
+                                </div>
+                              </aside>
+
+                              <div className="editor-code-pane">
+                                {isEditingCode ? (
+                                  <textarea
+                                    ref={codeTextareaRef}
+                                    className="hcl-code-textarea"
+                                    wrap="off"
+                                    value={editorContent}
+                                    onKeyDown={handleEditorKeyDown}
+                                    onChange={(e) => {
+                                      setEditorContent(e.target.value)
+                                      setEditorDirty(true)
+                                    }}
+                                    spellCheck={false}
+                                  />
+                                ) : (
+                                  <div className="hcl-code-viewer">
+                                    {(editorContent || '').split('\n').map((lineText, idx) => (
+                                      <div key={idx} className="hcl-viewer-row">
+                                        <span className="hcl-line-num" aria-hidden="true">{idx + 1}</span>
+                                        <span className="hcl-line-content">{renderHclLineTokens(lineText)}</span>
+                                      </div>
+                                    ))}
                                   </div>
                                 )}
                               </div>
-                            )
-                          })}
-                      </div>
-                    </div>
-                  )
-                  }
-                </div>
-              )}
-            </section>
-          </div>
-        ) : (
-          <div className="chat-workspace dataops-chat-workspace">
-            {isChatEmpty ? (
-              <div className="gemini-center-stage">
-                <div className="gemini-hero-chips">
-                  <span className="hero-chip"><Activity size={13} /> Dataset: <strong>servicenow_itsm.incidents</strong></span>
-                  <span className="hero-chip"><Database size={13} /> Project: <strong>solar-dialect-264808</strong></span>
-                </div>
-                <h1 className="gemini-hero-title">
-                  What operational insights <span className="gemini-gradient-text">do you need?</span>
-                </h1>
-                <p className="gemini-hero-subtitle">Analyze ServiceNow incidents, MTTR trends, and P1/P2 backlog on BigQuery.</p>
-                <div className="gemini-center-composer-wrap">
-                  <div className="floating-composer gemini-elevated-composer">
-                    <Activity size={18} className="composer-lead-icon" />
-                    <input
-                      type="text"
-                      placeholder="Ask Agentic DataOps about ServiceNow incidents, MTTR, or backlog aging..."
-                      value={taasInput}
-                      onChange={(e) => setTaasInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
-                    />
-                    <button className="composer-send-btn" onClick={() => handleChatSend()} disabled={!taasInput.trim()}>
-                      <Send size={16} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <>
-                <div className="messages-scroll">
-                  {taasMessages.map((m, i) => {
-                    const showChartOptions =
-                      m.role === 'assistant' &&
-                      !m.chart &&
-                      i === taasMessages.length - 1 &&
-                      !taasLoading &&
-                      canShowChartOptions(m.content)
-                    return (
-                      <div key={i} className={`chat-bubble-row ${m.role}`}>
-                        <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
-                        <div className="bubble-card markdown-body">
-                          <ChatMarkdown content={m.content} />
-                          {m.chart && <DataOpsChartCard chart={m.chart} />}
-                          {showChartOptions && (
-                            <div className="chart-confirm-bar">
-                              <span className="chart-options-label">Visualize:</span>
-                              {[
-                                { id: 'bar', label: 'Bar Chart', icon: <BarChart3 size={13} /> },
-                                { id: 'stacked_bar', label: 'Stacked Bar', icon: <Layers size={13} /> },
-                                { id: 'line', label: 'Line Chart', icon: <TrendingUp size={13} /> },
-                                { id: 'pie', label: 'Pie Chart', icon: <PieChart size={13} /> },
-                              ].map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  className="chart-confirm-pill"
-                                  onClick={() => handleChatSend(`Create a ${opt.label.toLowerCase()} for this data.`)}
-                                >
-                                  {opt.icon}
-                                  <span>{opt.label}</span>
-                                </button>
-                              ))}
                             </div>
-                          )}
-                        </div>
+                          </div>
+                        )}
+
+                        {taasRightTab === 'resources' && (
+                          <div className="resources-pane">
+                            <div className="resources-hero-banner">
+                              <div className="hero-left">
+                                <div className="hero-icon-circle"><ShieldCheck size={20} /></div>
+                                <div>
+                                  <h4>Cloud Infrastructure Inventory ({activeCloudLabel})</h4>
+                                  <p>Authoritative GCS State: <code>taas/solar-dialect-264808/{selectedCloud}</code></p>
+                                </div>
+                              </div>
+                              <button className="tool-btn secondary" onClick={() => handleSyncTerraformState(selectedFile)} disabled={loadingResources}>
+                                <RefreshCw className={loadingResources ? 'spin' : ''} size={13} /> Sync State
+                              </button>
+                            </div>
+
+                            <div className="resources-summary-grid">
+                              <div className="res-metric-card">
+                                <div className="metric-icon active-bg"><CheckCircle2 size={17} /></div>
+                                <div className="metric-info">
+                                  <strong>{taasResources.active_count || 0} Resources</strong>
+                                  <span>Active in {activeCloudLabel}</span>
+                                </div>
+                              </div>
+                              <div className="res-metric-card">
+                                <div className="metric-icon project-bg"><Layers size={17} /></div>
+                                <div className="metric-info">
+                                  <strong>{activeAccountOrProject}</strong>
+                                  <span>{selectedCloud === 'aws' ? 'AWS Account ID' : 'GCP Project'}</span>
+                                </div>
+                              </div>
+                              <div className="res-metric-card">
+                                <div className="metric-icon state-bg"><Cloud size={17} /></div>
+                                <div className="metric-info">
+                                  <strong>{activeDefaultRegion}</strong>
+                                  <span>{activeCloudLabel} Primary Region</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="resources-filter-bar">
+                              <div className="filter-pills-group">
+                                <span className="filter-pill-btn active">Active ({taasResources.active_count || 0})</span>
+                              </div>
+                              <button
+                                type="button"
+                                className={`resource-select-toggle-btn ${resourceSelectMode ? 'active' : ''}`}
+                                onClick={handleToggleResourceSelectMode}
+                                disabled={(!resourceSelectMode && visibleActiveEntries.length === 0) || loadingResources || runningPlanOrApply}
+                                title={resourceSelectMode ? 'Exit selection mode' : 'Select multiple resources to delete'}
+                              >
+                                {resourceSelectMode ? 'Cancel' : 'Select'}
+                              </button>
+                              <div className="resource-search-input">
+                                <Search size={13} />
+                                <input
+                                  type="text"
+                                  placeholder="Filter active resources..."
+                                  value={resourceSearch}
+                                  onChange={(e) => setResourceSearch(e.target.value)}
+                                />
+                              </div>
+                            </div>
+
+                            {resourceSelectMode && (
+                              <div className="resources-bulk-bar">
+                                <div className="bulk-bar-left">
+                                  <button
+                                    type="button"
+                                    className="bulk-select-all-btn"
+                                    onClick={handleToggleSelectAllResources}
+                                    disabled={visibleActiveEntries.length === 0 || loadingResources || runningPlanOrApply}
+                                  >
+                                    {allVisibleSelected ? 'Deselect All' : `Select All (${visibleActiveEntries.length})`}
+                                  </button>
+                                  <span className="bulk-selected-count">
+                                    {selectedVisibleEntries.length} selected
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="bulk-delete-btn"
+                                  onClick={handleDeactivateSelectedResources}
+                                  disabled={selectedVisibleEntries.length === 0 || loadingResources || runningPlanOrApply}
+                                  title="Delete all selected resources in one Terraform plan"
+                                >
+                                  <Trash2 size={13} />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            )}
+
+                            <div className="resource-groups-scroll">
+                              {Object.entries(taasResources.active || {})
+                                .filter(([category]) => {
+                                  const catProv = CATEGORY_METADATA[category]?.provider || 'gcp'
+                                  return catProv === selectedCloud
+                                })
+                                .sort(([, aItems], [, bItems]) => (bItems?.length || 0) - (aItems?.length || 0))
+                                .map(([category, items]) => {
+                                  const meta = CATEGORY_METADATA[category] || { label: category.toUpperCase(), file: `${category}.tf`, icon: Cloud }
+                                  const IconComp = meta.icon
+                                  const filteredItems = (items || []).filter((item) =>
+                                    !resourceSearch.trim() || item.cloud_name?.toLowerCase().includes(resourceSearch.toLowerCase())
+                                  )
+                                  return (
+                                    <div key={category} className="resource-category-card">
+                                      <div className="cat-header">
+                                        <div className="cat-title-wrap">
+                                          <span className="cat-service-badge"><IconComp size={15} /></span>
+                                          <strong>{meta.label}</strong>
+                                        </div>
+                                        <span className={`count-badge ${filteredItems.length === 0 ? 'zero' : ''}`}>{filteredItems.length} active</span>
+                                      </div>
+                                      {filteredItems.length === 0 ? (
+                                        <p className="empty-text">No active resources deployed in <code>{meta.file}</code></p>
+                                      ) : (
+                                        <div className="resource-list">
+                                          {filteredItems.map((item, i) => {
+                                            const itemKey = getResourceSelectionKey(category, item)
+                                            const isSelected = resourceSelectMode && selectedResourceKeys.includes(itemKey)
+                                            return (
+                                              <div
+                                                key={itemKey || i}
+                                                className={`resource-row-item ${resourceSelectMode ? 'selectable' : ''} ${isSelected ? 'selected' : ''}`}
+                                                onClick={resourceSelectMode ? () => toggleResourceSelection(itemKey) : undefined}
+                                                role={resourceSelectMode ? 'checkbox' : undefined}
+                                                aria-checked={resourceSelectMode ? isSelected : undefined}
+                                              >
+                                                <div className="res-item-row-lead">
+                                                  {resourceSelectMode && (
+                                                    <span className={`res-select-checkbox ${isSelected ? 'checked' : ''}`}>
+                                                      {isSelected && <Check size={11} />}
+                                                    </span>
+                                                  )}
+                                                  <div className="res-item-left">
+                                                    <div className="res-top-line">
+                                                      <span className="live-status-dot" />
+                                                      <span className="res-cloud-title">{item.cloud_name}</span>
+                                                      <code className="res-tf-chip">{meta.file}</code>
+                                                    </div>
+                                                    <span className="res-meta-line">
+                                                      {activeAccountLabel}: <strong>{selectedCloud === 'aws' ? AWS_ACCOUNT_ID : (item.project_id || GCP_PROJECT_ID)}</strong>
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                                {!resourceSelectMode && (
+                                                  <button
+                                                    type="button"
+                                                    className="deactivate-btn"
+                                                    onClick={() =>
+                                                      handleDeactivateResource(
+                                                        category,
+                                                        item.tf_name,
+                                                        item.dataset_id || item.database_name || null
+                                                      )
+                                                    }
+                                                    disabled={loadingResources || runningPlanOrApply}
+                                                    title="Deactivate resource"
+                                                    aria-label="Deactivate resource"
+                                                  >
+                                                    <Trash2 size={14} />
+                                                  </button>
+                                                )}
+                                              </div>
+                                            )
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
+                                  )
+                                })}
+                            </div>
+                          </div>
+                        )
+                        }
                       </div>
-                    )
-                  })}
-                  {taasLoading && (
-                    <div className="chat-bubble-row assistant">
-                      <div className="bubble-avatar"><Activity size={15} /></div>
-                      <div className="bubble-card typing-indicator"><ThinkingSpheres /></div>
+                    )}
+                  </section>
+                </div>
+              ) : (
+              <div className="chat-workspace dataops-chat-workspace">
+                {isChatEmpty ? (
+                  <div className="gemini-center-stage">
+                    <div className="gemini-hero-chips">
+                      <span className="hero-chip"><Activity size={13} /> Dataset: <strong>servicenow_itsm.incidents</strong></span>
+                      <span className="hero-chip"><Database size={13} /> Project: <strong>solar-dialect-264808</strong></span>
                     </div>
-                  )}
-                  <div ref={taasChatEndRef} />
-                </div>
-                <div className="floating-composer-wrap">
-                  <div className="floating-composer">
-                    <input
-                      type="text"
-                      placeholder="Ask Agentic DataOps about ServiceNow incidents, MTTR, or backlog aging..."
-                      value={taasInput}
-                      onChange={(e) => setTaasInput(e.target.value)}
-                      onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
-                    />
-                    <button className="composer-send-btn" onClick={() => handleChatSend()}>
-                      <Send size={16} />
-                    </button>
+                    <h1 className="gemini-hero-title">
+                      What operational insights <span className="gemini-gradient-text">do you need?</span>
+                    </h1>
+                    <p className="gemini-hero-subtitle">Analyze ServiceNow incidents, MTTR trends, and P1/P2 backlog on BigQuery.</p>
+                    <div className="gemini-center-composer-wrap">
+                      <div className="floating-composer gemini-elevated-composer">
+                        <Activity size={18} className="composer-lead-icon" />
+                        <input
+                          type="text"
+                          placeholder="Ask Agentic DataOps about ServiceNow incidents, MTTR, or backlog aging..."
+                          value={taasInput}
+                          onChange={(e) => setTaasInput(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
+                        />
+                        <button className="composer-send-btn" onClick={() => handleChatSend()} disabled={!taasInput.trim()}>
+                          <Send size={16} />
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </>
-            )}
-          </div>
+                ) : (
+                  <>
+                    <div className="messages-scroll">
+                      {taasMessages.map((m, i) => {
+                        const showChartOptions =
+                          m.role === 'assistant' &&
+                          !m.chart &&
+                          i === taasMessages.length - 1 &&
+                          !taasLoading &&
+                          canShowChartOptions(m.content)
+                        return (
+                          <div key={i} className={`chat-bubble-row ${m.role}`}>
+                            <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
+                            <div className="bubble-card markdown-body">
+                              <ChatMarkdown content={m.content} />
+                              {m.chart && <DataOpsChartCard chart={m.chart} />}
+                              {showChartOptions && (
+                                <div className="chart-confirm-bar">
+                                  <span className="chart-options-label">Visualize:</span>
+                                  {[
+                                    { id: 'bar', label: 'Bar Chart', icon: <BarChart3 size={13} /> },
+                                    { id: 'stacked_bar', label: 'Stacked Bar', icon: <Layers size={13} /> },
+                                    { id: 'line', label: 'Line Chart', icon: <TrendingUp size={13} /> },
+                                    { id: 'pie', label: 'Pie Chart', icon: <PieChart size={13} /> },
+                                  ].map((opt) => (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      className="chart-confirm-pill"
+                                      onClick={() => handleChatSend(`Create a ${opt.label.toLowerCase()} for this data.`)}
+                                    >
+                                      {opt.icon}
+                                      <span>{opt.label}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                      {taasLoading && (
+                        <div className="chat-bubble-row assistant">
+                          <div className="bubble-avatar"><Activity size={15} /></div>
+                          <div className="bubble-card typing-indicator"><ThinkingSpheres /></div>
+                        </div>
+                      )}
+                      <div ref={taasChatEndRef} />
+                    </div>
+                    <div className="floating-composer-wrap">
+                      <div className="floating-composer">
+                        <input
+                          type="text"
+                          placeholder="Ask Agentic DataOps about ServiceNow incidents, MTTR, or backlog aging..."
+                          value={taasInput}
+                          onChange={(e) => setTaasInput(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
+                        />
+                        <button className="composer-send-btn" onClick={() => handleChatSend()}>
+                          <Send size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
         )}
-      </main>
-    </div>
-  )
+            </main>
+          </div>
+        )
 }

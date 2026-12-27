@@ -1037,6 +1037,88 @@ textarea.hcl-code-textarea {
   border-radius: 20px 20px 4px 20px;
 }
 
+/* Soft, muted cloud-provider styling for mixed GCP + AWS turns */
+.chat-bubble-row.assistant.cloud-gcp .bubble-card {
+  background: #f9fbff;
+  border-color: #e2ebf8;
+}
+
+.chat-bubble-row.assistant.cloud-gcp .bubble-avatar {
+  background: #f3f7fe;
+  border-color: #dce8fa;
+}
+
+.chat-bubble-row.user.cloud-gcp .bubble-card {
+  background: #f3f7fd;
+  border-color: #dde8f7;
+  color: #2b4870;
+}
+
+.chat-bubble-row.assistant.cloud-aws .bubble-card {
+  background: #fdfaf5;
+  border-color: #efe2cd;
+}
+
+.chat-bubble-row.assistant.cloud-aws .bubble-avatar {
+  background: #fbf6ec;
+  border-color: #eee0c8;
+}
+
+.chat-bubble-row.user.cloud-aws .bubble-card {
+  background: #faf5ec;
+  border-color: #ede0ca;
+  color: #6b491c;
+}
+
+.msg-cloud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  margin-bottom: 0.38rem;
+  border: 1px solid transparent;
+}
+
+.msg-cloud-badge.gcp {
+  background: #f1f6fe;
+  border-color: #dbe7fa;
+  color: #3867a8;
+}
+
+.msg-cloud-badge.aws {
+  background: #fbf4e8;
+  border-color: #eddcbf;
+  color: #966122;
+}
+
+.composer-cloud-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.composer-cloud-chip.gcp {
+  background: #f3f7fe;
+  border-color: #dce8fa;
+  color: #3867a8;
+}
+
+.composer-cloud-chip.aws {
+  background: #fbf5ea;
+  border-color: #eddcbf;
+  color: #966122;
+}
+
 .markdown-body h3 {
   font-size: 0.96rem;
   margin-bottom: 0.35rem;
@@ -1344,7 +1426,7 @@ textarea.hcl-code-textarea {
   background: #ffffff;
   border: 1px solid var(--border-medium);
   border-radius: 999px;
-  padding: 0.48rem 0.55rem 0.48rem 1.2rem;
+  padding: 0.48rem 0.55rem 0.48rem 0.75rem;
   box-shadow: 0 8px 26px rgba(15, 23, 42, 0.06);
   transition: all 0.15s ease;
 }

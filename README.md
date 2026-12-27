@@ -148,10 +148,10 @@ Verify or update `.env` in the repository root:
 
 ```dotenv
 GOOGLE_GENAI_USE_VERTEXAI=TRUE
-GOOGLE_CLOUD_PROJECT=solar-dialect-264808
+GOOGLE_CLOUD_PROJECT=<your-project>
 GOOGLE_CLOUD_LOCATION=global
 TAAS_DEFAULT_REGION=asia-south2
-TAAS_STATE_BUCKET=terraform-implementation
+TAAS_STATE_BUCKET=<your-bucket>
 TAAS_MODEL=gemini-3.5-flash-lite
 
 # AWS Credentials & Default Region (for AWS workspace)
