@@ -536,3 +536,35 @@ def chat_with_dataops_agent(message: str, session_id: str = "default") -> dict:
         "response": _strip_chart_json_from_text(fallback_text or response.text, fallback_chart) or "Query completed.",
         "chart": fallback_chart,
     }
+
+
+async def _delete_adk_session_async(session_service, app_name: str, user_id: str, session_id: str) -> None:
+    """Delete an ADK InMemorySessionService session if it exists."""
+    deleter = getattr(session_service, "delete_session", None)
+    if callable(deleter):
+        res = deleter(app_name=app_name, user_id=user_id, session_id=session_id)
+        if inspect.isawaitable(res):
+            await res
+
+
+def reset_dataops_session(session_id: str) -> dict:
+    """Clear only Agentic DataOps in-memory conversation state for the given session_id."""
+    clean_id = (session_id or "default").strip() or "default"
+    _DATAOPS_SESSIONS.pop(clean_id, None)
+    _ADK_SESSIONS.discard(clean_id)
+    if _ADK_RUNNER is not None:
+        try:
+            loop = _get_adk_loop()
+            fut = asyncio.run_coroutine_threadsafe(
+                _delete_adk_session_async(
+                    _ADK_RUNNER.session_service,
+                    "dataops_agent",
+                    "studio_user",
+                    clean_id,
+                ),
+                loop,
+            )
+            fut.result(timeout=5)
+        except Exception as exc:
+            logger.debug("Ignoring ADK DataOps session cleanup error for %s: %s", clean_id, exc)
+    return {"status": "SUCCESS", "session_id": clean_id}

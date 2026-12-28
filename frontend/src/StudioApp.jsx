@@ -1390,6 +1390,7 @@ export default function StudioApp() {
   const [inputByService, setInputByService] = useState({ taas: '', dataops: '' })
   const [loadingByService, setLoadingByService] = useState({ taas: false, dataops: false })
   const taasChatEndRef = useRef(null)
+  const deletedDataOpsSessionsRef = useRef(new Set())
 
   const serviceSessions = chatSessions.filter((s) => (s.service || 'taas') === selectedService)
   const activeSessionId = activeSessionByService[selectedService] || serviceSessions[0]?.id || ''
@@ -1526,8 +1527,17 @@ export default function StudioApp() {
     }
   }
 
+  const resetDataOpsBackendSession = (sessionId) => {
+    if (!sessionId) return
+    deletedDataOpsSessionsRef.current.add(sessionId)
+    axios.post(`${API_BASE}/api/dataops/session/reset`, { session_id: sessionId }).catch(() => {})
+  }
+
   const handleNewChat = () => {
-    const newId = `${selectedService}-${Date.now()}`
+    const newId =
+      selectedService === 'dataops'
+        ? `dataops-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        : `${selectedService}-${Date.now()}`
     const newSession = {
       id: newId,
       title: selectedService === 'dataops' ? 'New DataOps Query' : 'New Infrastructure Chat',
@@ -1540,14 +1550,23 @@ export default function StudioApp() {
     if (selectedService === 'taas') {
       setPendingOneClickItem(null)
       setPendingPlan(null)
+    } else if (selectedService === 'dataops') {
+      setInputByService((prev) => ({ ...prev, dataops: '' }))
+      setServiceLoading('dataops', false)
     }
   }
 
   const handleDeleteChatSession = (e, idToDelete) => {
     e.stopPropagation()
     const currentSvcSessions = chatSessions.filter((s) => (s.service || 'taas') === selectedService)
+    if (selectedService === 'dataops') {
+      resetDataOpsBackendSession(idToDelete)
+    }
     if (currentSvcSessions.length <= 1) {
-      const freshId = `${selectedService}-${Date.now()}`
+      const freshId =
+        selectedService === 'dataops'
+          ? `dataops-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+          : `${selectedService}-${Date.now()}`
       const freshSession = {
         id: freshId,
         title: selectedService === 'dataops' ? 'New DataOps Query' : 'New Infrastructure Chat',
@@ -1557,12 +1576,20 @@ export default function StudioApp() {
       }
       setChatSessions((prev) => [freshSession, ...prev.filter((s) => s.id !== idToDelete)])
       setActiveSessionByService((prev) => ({ ...prev, [selectedService]: freshId }))
+      if (selectedService === 'dataops') {
+        setInputByService((prev) => ({ ...prev, dataops: '' }))
+        setServiceLoading('dataops', false)
+      }
       return
     }
     const remainingForService = currentSvcSessions.filter((s) => s.id !== idToDelete)
     setChatSessions((prev) => prev.filter((s) => s.id !== idToDelete))
     if (activeSessionId === idToDelete) {
       setActiveSessionByService((prev) => ({ ...prev, [selectedService]: remainingForService[0].id }))
+      if (selectedService === 'dataops') {
+        setInputByService((prev) => ({ ...prev, dataops: '' }))
+        setServiceLoading('dataops', false)
+      }
     }
   }
 
@@ -2157,6 +2184,7 @@ export default function StudioApp() {
           message: promptText,
           session_id: targetSessionId
         })
+        if (deletedDataOpsSessionsRef.current.has(targetSessionId)) return
         updateSessionMessages(targetSessionId, (prev) => [
           ...prev,
           {
@@ -2166,12 +2194,15 @@ export default function StudioApp() {
           }
         ])
       } catch (err) {
+        if (deletedDataOpsSessionsRef.current.has(targetSessionId)) return
         updateSessionMessages(targetSessionId, (prev) => [
           ...prev,
           { role: 'assistant', content: `Error querying Agentic DataOps: ${err.message}` }
         ])
       } finally {
-        setServiceLoading('dataops', false)
+        if (!deletedDataOpsSessionsRef.current.has(targetSessionId)) {
+          setServiceLoading('dataops', false)
+        }
       }
       return
     }
@@ -2879,7 +2910,7 @@ export default function StudioApp() {
                       <span className="history-title">{session.title}</span>
                       <span className="history-meta">{session.createdAt}</span>
                     </div>
-                    {serviceSessions.length > 1 && (
+                    {(selectedService === 'dataops' || serviceSessions.length > 1) && (
                       <button
                         className="history-delete-btn"
                         onClick={(e) => handleDeleteChatSession(e, session.id)}
@@ -3729,7 +3760,7 @@ export default function StudioApp() {
             </section>
           </div>
         ) : (
-          <div className="chat-workspace dataops-chat-workspace">
+          <div key={activeSessionId} className="chat-workspace dataops-chat-workspace">
             {isChatEmpty ? (
               <div className="gemini-center-stage">
                 <div className="gemini-hero-chips">
@@ -3767,7 +3798,7 @@ export default function StudioApp() {
                       !taasLoading &&
                       canShowChartOptions(m.content)
                     return (
-                      <div key={i} className={`chat-bubble-row ${m.role}`}>
+                      <div key={`${activeSessionId}-${i}`} className={`chat-bubble-row ${m.role}`}>
                         <div className="bubble-avatar">{m.role === 'user' ? <User size={15} /> : <Activity size={15} />}</div>
                         <div className="bubble-card markdown-body">
                           <ChatMarkdown content={m.content} />

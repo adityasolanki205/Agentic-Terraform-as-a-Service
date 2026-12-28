@@ -67,7 +67,7 @@ from taas_agent.tools.tools import (
     update_artifact_code,
     verify_resource,
 )
-from dataops_agent.agent import chat_with_dataops_agent
+from dataops_agent.agent import chat_with_dataops_agent, reset_dataops_session
 from dataops_agent.tools import get_dataops_dashboard_kpis
 
 app = FastAPI(
@@ -93,6 +93,10 @@ app.add_middleware(
 
 class DataOpsChatRequest(BaseModel):
     message: str
+    session_id: str = "default"
+
+
+class DataOpsSessionResetRequest(BaseModel):
     session_id: str = "default"
 
 
@@ -196,6 +200,14 @@ def dataops_chat(req: DataOpsChatRequest):
             "status": "ERROR",
             "response": f"Error communicating with Agentic DataOps: {exc}",
         }
+
+
+@app.post("/api/dataops/session/reset")
+def dataops_session_reset(req: DataOpsSessionResetRequest):
+    try:
+        return reset_dataops_session(session_id=req.session_id)
+    except Exception as exc:
+        return {"status": "ERROR", "message": str(exc)}
 
 
 # ==============================================================================
