@@ -1782,6 +1782,91 @@ export default function StudioApp() {
     })
   }
 
+  const HCL_KEYWORDS = new Set([
+    'resource', 'data', 'variable', 'output', 'locals', 'provider',
+    'terraform', 'module', 'required_providers', 'required_version',
+    'backend', 'for_each', 'count', 'lifecycle', 'dynamic', 'content'
+  ])
+  const HCL_LITERALS = new Set(['true', 'false', 'null'])
+
+  const renderHclHighlightTokens = (lineText) => {
+    if (!lineText) return '\u00A0'
+    if (/^\s*(?:#|\/\/)/.test(lineText)) {
+      return <span className="hcl-token-comment">{lineText}</span>
+    }
+
+    const tokens = []
+    let i = 0
+    let plain = ''
+    const flushPlain = () => {
+      if (plain) {
+        tokens.push(<span key={`p-${tokens.length}`}>{plain}</span>)
+        plain = ''
+      }
+    }
+
+    while (i < lineText.length) {
+      const ch = lineText[i]
+      if (ch === '#' || (ch === '/' && lineText[i + 1] === '/')) {
+        flushPlain()
+        tokens.push(
+          <span key={`c-${tokens.length}`} className="hcl-token-comment">
+            {lineText.slice(i)}
+          </span>
+        )
+        break
+      }
+      if (ch === '"') {
+        flushPlain()
+        let end = i + 1
+        while (end < lineText.length) {
+          if (lineText[end] === '\\' && end + 1 < lineText.length) {
+            end += 2
+            continue
+          }
+          if (lineText[end] === '"') {
+            end += 1
+            break
+          }
+          end += 1
+        }
+        tokens.push(
+          <span key={`s-${tokens.length}`} className="hcl-token-string">
+            {lineText.slice(i, end)}
+          </span>
+        )
+        i = end
+        continue
+      }
+      if (/[A-Za-z_]/.test(ch)) {
+        let end = i + 1
+        while (end < lineText.length && /[A-Za-z0-9_-]/.test(lineText[end])) {
+          end += 1
+        }
+        const word = lineText.slice(i, end)
+        if (HCL_KEYWORDS.has(word) || HCL_LITERALS.has(word)) {
+          flushPlain()
+          tokens.push(
+            <span
+              key={`k-${tokens.length}`}
+              className={HCL_KEYWORDS.has(word) ? 'hcl-token-keyword' : 'hcl-token-literal'}
+            >
+              {word}
+            </span>
+          )
+        } else {
+          plain += word
+        }
+        i = end
+        continue
+      }
+      plain += ch
+      i += 1
+    }
+    flushPlain()
+    return tokens.length > 0 ? tokens : '\u00A0'
+  }
+
   const renderHclLineTokens = (lineText) => {
     if (!lineText) return '\u00A0'
     const isComment = /^\s*#/.test(lineText)
@@ -3425,18 +3510,30 @@ export default function StudioApp() {
 
                         <div className="editor-code-pane">
                           {isEditingCode ? (
-                            <textarea
-                              ref={codeTextareaRef}
-                              className="hcl-code-textarea"
-                              wrap="off"
-                              value={editorContent}
-                              onKeyDown={handleEditorKeyDown}
-                              onChange={(e) => {
-                                setEditorContent(e.target.value)
-                                setEditorDirty(true)
-                              }}
-                              spellCheck={false}
-                            />
+                            <div className="hcl-edit-scroll">
+                              <div className="hcl-edit-grid">
+                                <div className="hcl-edit-backdrop" aria-hidden="true">
+                                  {(editorContent || '').split('\n').map((lineText, idx) => (
+                                    <div key={idx} className="hcl-edit-row">
+                                      <span className="hcl-line-num">{idx + 1}</span>
+                                      <span className="hcl-edit-line-text">{renderHclHighlightTokens(lineText)}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <textarea
+                                  ref={codeTextareaRef}
+                                  className="hcl-code-textarea overlay"
+                                  wrap="soft"
+                                  value={editorContent}
+                                  onKeyDown={handleEditorKeyDown}
+                                  onChange={(e) => {
+                                    setEditorContent(e.target.value)
+                                    setEditorDirty(true)
+                                  }}
+                                  spellCheck={false}
+                                />
+                              </div>
+                            </div>
                           ) : (
                             <div className="hcl-code-viewer">
                               {(editorContent || '').split('\n').map((lineText, idx) => (
