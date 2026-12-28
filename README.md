@@ -460,6 +460,38 @@ gs://<TAAS_STATE_BUCKET>/taas/<project_id>/
    ```
    *(If `sslip.io` ever hits public CA rate limits after frequent VM recreations, use `<IP>.nip.io` or `tls internal` in Caddy. Whenever you copy frontend changes onto the VM later, run `cd ~/frontend && npm run build && sudo cp -r dist/* /var/www/taas/`.)*
 
+### Part 3: Restarting After Stopping the Frontend VM
+
+- **Cloud Run Backend (`taas-backend`):** Requires no manual restart; Cloud Run scales down to zero when idle and wakes up automatically on the next request.
+- **Frontend VM with a Static External IP:** Nothing to run; `caddy.service` starts automatically on boot and serves `/var/www/taas/` at the same `https://<IP-with-dashes>.sslip.io` URL. *(Note: GCP charges a small idle static IP fee while the VM is stopped.)*
+- **Frontend VM with an Ephemeral External IP (default):** Stopping the VM releases its old public IP, and starting it assigns a new IP. SSH into the VM after starting it and update `/etc/caddy/Caddyfile` to match the new `sslip.io` hostname:
+  ```bash
+  PUBLIC_IP=$(curl -s ifconfig.me)
+  HOST_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
+  CLOUD_RUN_HOST="YOUR-CLOUD-RUN-HOST.a.run.app"
+
+  sudo tee /etc/caddy/Caddyfile > /dev/null <<EOF
+  ${HOST_DOMAIN} {
+      root * /var/www/taas
+
+      handle /api/* {
+          reverse_proxy https://${CLOUD_RUN_HOST} {
+              header_up Host ${CLOUD_RUN_HOST}
+          }
+      }
+
+      handle {
+          try_files {path} /index.html
+          file_server
+      }
+  }
+  EOF
+
+  sudo systemctl restart caddy
+  curl -i "https://${HOST_DOMAIN}/api/health"
+  echo "Frontend live at: https://${HOST_DOMAIN}"
+  ```
+
 📌 Final Notes
 
 Agentic Terraform-as-a-Service follows enterprise DevSecOps and AI governance best practices:
