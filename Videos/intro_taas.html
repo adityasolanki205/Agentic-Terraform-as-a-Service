@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Introducing Agentic Terraform-as-a-Service</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F8FAFC;
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(37, 99, 235, 0.08), transparent 42%),
+        radial-gradient(circle at 85% 85%, rgba(124, 58, 237, 0.075), transparent 42%);
+      color: #0F172A;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .stage {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4vw;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 1.15rem;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      color: #2563EB;
+      font-size: clamp(0.85rem, 1.15vw, 1.12rem);
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+      margin-bottom: clamp(1.4rem, 2.4vw, 2.4rem);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+
+    .eyebrow.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .headline {
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      font-size: clamp(2.4rem, 5.1vw, 5.1rem);
+      min-height: 3.7em;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.14em;
+    }
+
+    .line-dark { color: #0F172A; }
+
+    .line-gradient {
+      background: linear-gradient(135deg, #2563EB 0%, #4F46E5 48%, #7C3AED 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subpills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      max-width: min(820px, 86vw);
+      margin-top: clamp(1.6rem, 2.8vw, 2.8rem);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.5s ease, transform 0.5s ease;
+    }
+
+    .subpills.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .pill {
+      padding: 0.52rem 1.1rem;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      color: #475569;
+      font-size: clamp(0.85rem, 1.08vw, 1.06rem);
+      font-weight: 500;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    }
+
+    @keyframes blinkCaret {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    .caret {
+      display: inline-block;
+      width: 0.07em;
+      height: 0.9em;
+      background: #2563EB;
+      margin-left: 0.08em;
+      vertical-align: -0.08em;
+      border-radius: 3px;
+      animation: blinkCaret 0.85s infinite;
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div id="eyebrow" class="eyebrow">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+      </svg>
+      <span>GCP &middot; AWS &middot; TERRAFORM</span>
+    </div>
+
+    <h1 class="headline">
+      <div id="line1" class="line-dark"></div>
+      <div id="line2" class="line-gradient"></div>
+      <div id="line3"></div>
+    </h1>
+
+    <div id="subpills" class="subpills">
+      <span class="pill">1-Click Provisioning</span>
+      <span class="pill">Live HCL Editor</span>
+      <span class="pill">Same-Chat Cloud Switch</span>
+      <span class="pill">SHA-256 Approval Gate</span>
+      <span class="pill">Batch Multi-Delete</span>
+      <span class="pill">GCS State &amp; Artifacts</span>
+    </div>
+  </main>
+
+  <script>
+    (function runIntro() {
+      const eyebrow = document.getElementById('eyebrow');
+      const subpills = document.getElementById('subpills');
+      const l1 = document.getElementById('line1');
+      const l2 = document.getElementById('line2');
+      const l3 = document.getElementById('line3');
+
+      const t1 = 'Introducing Agentic';
+      const t2 = 'Terraform-as-a-Service';
+      const t3Prefix = '& ';
+      const t3Accent = 'Multi-Cloud Studio';
+      const t3Total = t3Prefix + t3Accent;
+
+      let step = 0;
+      const total = t1.length + t2.length + t3Total.length;
+
+      setTimeout(() => eyebrow.classList.add('visible'), 150);
+
+      function tick() {
+        step++;
+        const caret = '<span class="caret"></span>';
+        if (step <= t1.length) {
+          l1.innerHTML = t1.slice(0, step) + caret;
+        } else if (step <= t1.length + t2.length) {
+          l1.textContent = t1;
+          l2.innerHTML = t2.slice(0, step - t1.length) + caret;
+        } else {
+          l1.textContent = t1;
+          l2.textContent = t2;
+          const k = step - t1.length - t2.length;
+          const typed3 = t3Total.slice(0, k);
+          if (k <= t3Prefix.length) {
+            l3.innerHTML = `<span style="color:#0F172A;">${typed3}</span>${caret}`;
+          } else {
+            const accentPart = typed3.slice(t3Prefix.length);
+            l3.innerHTML = `<span style="color:#0F172A;">&amp; </span><span style="color:#7C3AED;">${accentPart}</span>${caret}`;
+          }
+        }
+
+        if (step < total) {
+          setTimeout(tick, 32);
+        } else {
+          setTimeout(() => subpills.classList.add('visible'), 200);
+        }
+      }
+
+      setTimeout(tick, 320);
+    })();
+  </script>
+</body>
+</html>
