@@ -61,8 +61,9 @@
    - **Frontend Stack:** Built with **React JS**, **Vite**, and **Vanilla CSS** (`frontend/src/StudioApp.jsx` & `frontend/src/StudioLight.css`).
 
 5. **Cloud Infrastructure & Orchestration**
-   - **Backend:** **FastAPI** + **Uvicorn** (`backend/main.py`) on port `8000` serving APIs and the built React static bundle (`frontend/dist`).
-   - **Infrastructure Provisioning:** **Terraform CLI (`>= 1.5.0`)** executing against isolated `artifacts/gcp/` and `artifacts/aws/` directories with remote state stored in a versioned **Google Cloud Storage** bucket.
+   - **Frontend (`Compute Engine VM`):** **React + Vite** production bundle (`/var/www/taas`) served over HTTPS by **Caddy** (`sslip.io` / `nip.io`), which reverse-proxies `/api/*` requests to Cloud Run.
+   - **Backend (`Google Cloud Run`):** **FastAPI** + **Uvicorn** (`Dockerfile` on port `8000`) running `TaaSAgent`, `ServiceNowMasterAgent`, and **Terraform CLI (`v1.9.8`)** with pre-warmed GCP & AWS provider caches.
+   - **Persistent State & Artifacts (`Google Cloud Storage`):** Versioned GCS bucket (`TAAS_STATE_BUCKET`) storing remote Terraform state (`gcp/` & `aws/`), per-client `terraform_starters/`, generated `artifacts/`, and `requests/` plans.
    - **Cloud Verification & Analytics:** **GCP REST APIs** (`google.auth.transport.requests.AuthorizedSession`), **AWS `boto3`**, and **Google BigQuery** (`servicenow_itsm.incidents`).
 
 ## Motivation
@@ -129,100 +130,221 @@ cd Agentic-Terraform-as-a-Service
 4. **BigQuery Prerequisite for Agentic DataOps:**
    - **Agentic DataOps:** Expects ServiceNow incident data in BigQuery table `` `<BQ_PROJECT_ID>.servicenow_itsm.incidents` ``.
 
-## Application setup
+## Application Setup (Cloud Run Backend + Compute Engine VM Frontend)
 
-### 1. Run One-Click Setup (`setup.sh`)
-In Google Cloud Shell or a Linux VM:
+Production deployment splits the platform cleanly into two components backed by a shared versioned GCS bucket (`TAAS_STATE_BUCKET`, e.g., `terraform-implementation`):
+
+```text
+Browser ──HTTPS──▶ GCE VM (Caddy + React /var/www/taas) ──/api/*──▶ Cloud Run (taas-backend)
+                                                                          │
+                                                                          ▼
+                                             GCS Bucket: gs://<TAAS_STATE_BUCKET>/taas/<project_id>/
+                                             ├── gcp/default.tfstate
+                                             ├── aws/default.tfstate
+                                             ├── terraform_starters/{gcp,aws}/
+                                             ├── artifacts/{gcp,aws}/
+                                             └── requests/<request_id>/
+```
+
+### Part 1: Deploy Backend on Google Cloud Run (`taas-backend`)
+
+The `Dockerfile` packages `backend/`, `taas_agent/`, `dataops_agent/`, `terraform_starters/`, and `requirements.txt` (API-only; no frontend bundle), installs **Terraform `v1.9.8`**, and pre-warms the GCP and AWS provider cache.
+
+1. **Enable APIs & Create Artifact Registry Repository (one-time):**
+   - Enable **Cloud Run**, **Artifact Registry**, **Cloud Build**, **Vertex AI**, **BigQuery**, and **Secret Manager** APIs.
+   - Create Docker repository `taas-repo` in `asia-south1`:
+     ```bash
+     gcloud artifacts repositories create taas-repo \
+       --project=solar-dialect-264808 \
+       --repository-format=docker \
+       --location=asia-south1
+     ```
+
+2. **Create Backend Service Account (`taas-backend-sa`):**
+   - In **GCP Console → IAM & Admin → Service Accounts**, create `taas-backend-sa` with roles: `Vertex AI User`, `BigQuery Data Editor`, `BigQuery Job User`, `Storage Admin`, `Pub/Sub Editor`, `Compute Admin`, `Cloud Functions Admin`, `Cloud SQL Admin`, `Service Account User`, and `Secret Manager Secret Accessor` (if storing AWS keys in Secret Manager).
+
+3. **Build & Push Backend Container Image (from Cloud Shell / repo root):**
+   ```bash
+   gcloud builds submit --project=solar-dialect-264808 \
+     --tag asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v1 .
+   ```
+
+4. **Deploy Cloud Run Service (`taas-backend`):**
+   Deploy in **GCP Console → Cloud Run → Deploy Container** (or CLI) with:
+   - **Image:** `asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v1`
+   - **Region:** `asia-south1`, **Authentication:** `Allow public access`
+   - **Port:** `8000`, **Memory:** `2 GiB`, **CPU:** `2`, **Request timeout:** `600` seconds
+   - **Scaling:** Min `0`, Max `2`, **Session affinity:** enabled
+   - **Service Account:** `taas-backend-sa`
+   - **Environment Variables:**
+     ```dotenv
+     GOOGLE_CLOUD_PROJECT=solar-dialect-264808
+     GOOGLE_CLOUD_LOCATION=global
+     VERTEX_AI_LOCATION=global
+     GOOGLE_GENAI_USE_VERTEXAI=TRUE
+     TAAS_DEFAULT_REGION=asia-south2
+     TAAS_STATE_BUCKET=terraform-implementation
+     TAAS_MODEL=gemini-3.5-flash-lite
+     AWS_DEFAULT_REGION=ap-south-1
+     TAAS_AWS_DEFAULT_REGION=ap-south-1
+     # Required if using AWS resources (or mount via Secret Manager):
+     AWS_ACCESS_KEY_ID=<your_aws_access_key_id>
+     AWS_SECRET_ACCESS_KEY=<your_aws_secret_access_key>
+     ```
+
+   > [!NOTE]
+   > `backend/main.py` preserves `TAAS_DEFAULT_REGION` (default `asia-south2`) for GCP Terraform resources while routing Vertex AI Gemini calls through `global` (with `us-central1` fallback), since regional Gemini endpoints can return `501 UNIMPLEMENTED`.
+
+5. **Verify Backend URL & Automatic GCS Starter Seeding:**
+   ```bash
+   RUN_URL=$(gcloud run services describe taas-backend --region=asia-south1 --project=solar-dialect-264808 --format="value(status.url)")
+   echo "Cloud Run Host: ${RUN_URL#https://}"
+   curl -s "$RUN_URL/api/health"
+   gcloud storage ls gs://terraform-implementation/taas/solar-dialect-264808/terraform_starters/
+   ```
+
+6. **Deploying Future Backend Updates:**
+   ```bash
+   gcloud builds submit --project=solar-dialect-264808 \
+     --tag asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v2 .
+
+   gcloud run deploy taas-backend \
+     --image=asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v2 \
+     --region=asia-south1 \
+     --project=solar-dialect-264808
+
+   # If traffic was pinned to an older revision, shift 100% to latest:
+   gcloud run services update-traffic taas-backend \
+     --to-latest --region=asia-south1 --project=solar-dialect-264808
+   ```
+
+---
+
+### Part 2: Deploy Frontend on Compute Engine VM (`taas-frontend` + Caddy HTTPS)
+
+1. **Create the VM (GCP Console → Compute Engine → VM instances):**
+   - **Name:** `taas-frontend`, **Region/Zone:** `asia-south1-a`, **Machine type:** `e2-small`, **OS:** Debian 12 or Ubuntu 24.04 LTS.
+   - Firewall: Check **Allow HTTP traffic** (`80`) and **Allow HTTPS traffic** (`443`).
+
+2. **Copy `frontend/` to the VM:**
+   Upload the `frontend/` directory (e.g., via `gcloud compute scp --recurse ./frontend taas-frontend:~/frontend --zone=asia-south1-a --project=solar-dialect-264808` or by cloning the repository and keeping `frontend/`).
+
+3. **Build React Frontend & Configure Caddy HTTPS (inside VM SSH):**
 
 ```bash
-bash setup.sh
+# Install Caddy (automatic HTTPS + reverse proxy) and Node.js 20
+sudo apt-get update && sudo apt-get install -y curl caddy
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt-get install -y nodejs
+
+# Build React static bundle into /var/www/taas
+cd ~/frontend
+npm install && npm run build
+sudo mkdir -p /var/www/taas && sudo cp -r dist/* /var/www/taas/
+
+# Configure domainless HTTPS via sslip.io + reverse proxy /api/* to Cloud Run
+# IMPORTANT: Set Host header to the Cloud Run hostname (without https:// or :443)
+PUBLIC_IP=$(curl -s ifconfig.me)
+HOST_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
+CLOUD_RUN_HOST="YOUR-CLOUD-RUN-HOST.a.run.app"
+
+sudo tee /etc/caddy/Caddyfile > /dev/null <<EOF
+${HOST_DOMAIN} {
+    root * /var/www/taas
+
+    handle /api/* {
+        reverse_proxy https://${CLOUD_RUN_HOST} {
+            header_up Host ${CLOUD_RUN_HOST}
+        }
+    }
+
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}
+EOF
+
+sudo systemctl restart caddy
+sleep 10
+curl -i "https://${HOST_DOMAIN}/api/health"
+echo "Frontend live at: https://${HOST_DOMAIN}"
 ```
 
-`setup.sh` performs the following automatically:
-- Installs persistent **Terraform `v1.9.8`** to `$HOME/.local/bin/terraform` and updates `~/.bashrc`
-- Creates and activates the Python virtual environment (`venv/`) and installs `requirements.txt`
-- Generates `.env` with GCP, Vertex AI, Terraform state bucket, and AWS defaults
+*(If `curl` initially returns `tlsv1 alert internal error`, wait ~10 seconds for Caddy to finish issuing the Let's Encrypt certificate, or check `sudo journalctl -u caddy -n 30`. If `sslip.io` hits CA rate limits after frequent recreations, replace `.sslip.io` with `.nip.io`.)*
 
-### 2. Configure Environment Variables (`.env`)
-Verify or update `.env` in the repository root:
-
-```dotenv
-GOOGLE_GENAI_USE_VERTEXAI=TRUE
-GOOGLE_CLOUD_PROJECT=<your-project>
-GOOGLE_CLOUD_LOCATION=global
-TAAS_DEFAULT_REGION=asia-south2
-TAAS_STATE_BUCKET=<your-bucket>
-TAAS_MODEL=gemini-3.5-flash-lite
-
-# AWS Credentials & Default Region (for AWS workspace)
-AWS_DEFAULT_REGION=ap-south-1
-TAAS_AWS_DEFAULT_REGION=ap-south-1
-AWS_ACCESS_KEY_ID=<your_aws_access_key_id>
-AWS_SECRET_ACCESS_KEY=<your_aws_secret_access_key>
-```
-
-> [!NOTE]
-> `backend/main.py` preserves `TAAS_DEFAULT_REGION` (default `asia-south2`) for GCP Terraform resources while routing Vertex AI Gemini calls through `global` (with `us-central1` fallback), since regional Gemini endpoints can return `501 UNIMPLEMENTED`.
-
-### 3. Build & Start the Unified Studio (Backend + Frontend)
-
-#### Option A: Production Single-Server Mode (FastAPI serving React `dist/`)
-1. **Build the Frontend:**
+4. **Updating Frontend Code on the VM Later:**
+   Copy the updated files into `~/frontend/` (e.g., `gcloud compute scp`) and rebuild `/var/www/taas/`:
    ```bash
-   cd frontend
-   npm install
-   npm run build
-   cd ..
+   cd ~/frontend && npm run build && sudo cp -r dist/* /var/www/taas/
    ```
-2. **Start FastAPI (`backend/main.py`):**
-   ```bash
-   source venv/bin/activate
-   uvicorn backend.main:app --host 0.0.0.0 --port 8000
-   ```
-   Open `http://localhost:8000` (or Web Preview on port `8000` in Cloud Shell). Interactive Swagger docs are available at `/api/docs`.
 
-#### Option B: Local Development Mode (Hot Reload)
-- **Terminal 1 (FastAPI Backend on port `8000`):**
-  ```bash
-  source venv/bin/activate
-  uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
-  ```
-- **Terminal 2 (Vite Frontend Dev Server on port `5173`):**
-  ```bash
-  cd frontend
-  npm install
-  npm run dev
-  ```
+---
 
-#### Option C: Google ADK Web UI or Interactive CLI
-- **Google ADK Developer UI:**
-  ```bash
-  source venv/bin/activate
-  adk web --port 8080 --allow_origins "regex:https://.*\.cloudshell\.dev"
-  ```
-- **Terminal CLI (`run.py`):**
-  ```bash
-  source venv/bin/activate
-  python run.py
-  ```
+### Part 3: Restarting After Stopping the Frontend VM
 
-### Troubleshooting: Port `8000` Already in Use (`[Errno 98]`)
-
-If restarting `uvicorn` fails with `ERROR: [Errno 98] Address already in use`, stop any lingering backend/worker process holding port `8000` (such as an earlier `uvicorn` reloader or `adk web`) and restart:
+- **Cloud Run Backend (`taas-backend`):** Requires no restart or IP update; it scales to zero when idle and wakes automatically on requests.
+- **VM with Static External IP:** Nothing to run; `caddy.service` starts on boot and serves `/var/www/taas/` at the same `https://<IP-with-dashes>.sslip.io` URL. *(Note: GCP bills a small idle static IP charge while the VM is stopped.)*
+- **VM with Ephemeral External IP (default):** Stopping the VM releases its old IP, and starting assigns a new IP. SSH in after starting the VM and update `/etc/caddy/Caddyfile` with the new IP (no `npm run build` needed unless frontend files changed):
 
 ```bash
-# Check what owns port 8000
-ss -ltnp 'sport = :8000' || ps aux | grep -E "uvicorn|backend\.main|adk|multiprocessing\.spawn"
+PUBLIC_IP=$(curl -s ifconfig.me)
+HOST_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
+CLOUD_RUN_HOST="YOUR-CLOUD-RUN-HOST.a.run.app"
 
-# Kill existing backend/worker processes holding port 8000
-pkill -9 -f "uvicorn" || true
-pkill -9 -f "backend\.main" || true
-pkill -9 -f "multiprocessing\.spawn" || true
-pkill -9 -f "adk web" || true
+sudo tee /etc/caddy/Caddyfile > /dev/null <<EOF
+${HOST_DOMAIN} {
+    root * /var/www/taas
 
-# Start uvicorn again (or use --port 8001 if 8000 is held by another session)
-uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+    handle /api/* {
+        reverse_proxy https://${CLOUD_RUN_HOST} {
+            header_up Host ${CLOUD_RUN_HOST}
+        }
+    }
+
+    handle {
+        try_files {path} /index.html
+        file_server
+    }
+}
+EOF
+
+sudo systemctl restart caddy
+sleep 10
+curl -i "https://${HOST_DOMAIN}/api/health"
+echo "Frontend live at: https://${HOST_DOMAIN}"
 ```
+
+---
+
+### Optional: Local / Cloud Shell Development Setup
+
+Only use this mode when developing or debugging locally on a single machine (not for the Cloud Run + GCE VM production deployment above).
+
+1. **Bootstrap Terraform, Python `venv`, and `.env`:**
+   ```bash
+   bash setup.sh
+   ```
+   Verify `.env` contains `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `TAAS_DEFAULT_REGION=asia-south2`, `TAAS_STATE_BUCKET`, `TAAS_MODEL`, and your AWS credentials if testing AWS.
+
+2. **Run Backend + Frontend Locally:**
+   - **Terminal 1 (FastAPI on port `8000`):**
+     ```bash
+     source venv/bin/activate
+     uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+     ```
+   - **Terminal 2 (Vite dev server on port `5173`):**
+     ```bash
+     cd frontend && npm install && npm run dev
+     ```
+   - **Optional ADK Web UI / CLI:** `adk web --port 8080` or `python run.py`.
+
+3. **Troubleshooting Local Port `8000` Already in Use (`[Errno 98]`):**
+   ```bash
+   ss -ltnp 'sport = :8000' || ps aux | grep -E "uvicorn|backend\.main|adk|multiprocessing\.spawn"
+   pkill -9 -f "uvicorn|backend\.main|multiprocessing\.spawn|adk web" || true
+   uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
+   ```
 
 ## Application Process Descriptions
 
@@ -339,158 +461,6 @@ The FastAPI backend (`backend/main.py`) exposes the following RESTful endpoints:
 ### 3. System & Health
 - **`GET /api/health`**: Health check returning backend readiness and enabled platform services.
 - **`GET /api/docs`**: Interactive FastAPI Swagger UI documentation.
-
-## Cloud Deployment Guide (Cloud Run Backend + GCE HTTPS Frontend)
-
-This POC setup separates the **FastAPI + ADK + Terraform backend** onto **Cloud Run** (serverless, scales `0 -> N`) and the **React + Caddy frontend** onto a **Compute Engine VM** (easy manual console/SSH lifecycle with automatic domainless HTTPS via `sslip.io`).
-
-All runtime files persist in your GCS bucket (`TAAS_STATE_BUCKET`, e.g. `terraform-implementation`) under provider-scoped folders:
-```text
-gs://<TAAS_STATE_BUCKET>/taas/<project_id>/
-├── gcp/default.tfstate
-├── aws/default.tfstate
-├── terraform_starters/              # Per-client starter templates (auto-seeded from repo, customizable in GCS)
-│   ├── gcp/
-│   └── aws/
-├── artifacts/
-│   ├── gcp/                         # *.tf, *.tfvars, function.py, and functions/<tf_name>-source.zip
-│   └── aws/                         # *.tf, *.tfvars
-└── requests/<request_id>/           # request.json + terraform.tfplan
-```
-
-### Part 1: Deploy Backend on Cloud Run (Setup Once)
-
-1. **Enable APIs & Create Artifact Registry (GCP Console or Cloud Shell):**
-   - Enable **Cloud Run**, **Artifact Registry**, **Cloud Build**, **Vertex AI**, **BigQuery**, and **Secret Manager** APIs.
-   - Create `taas-repo` in **Artifact Registry → Create Repository** (`Format: Docker`, `Region: asia-south1`), or run:
-     ```bash
-     gcloud artifacts repositories create taas-repo \
-       --project=solar-dialect-264808 \
-       --repository-format=docker \
-       --location=asia-south1
-     ```
-2. **Create Backend Service Account (GCP Console → IAM & Admin):**
-   - Create `taas-backend-sa` with roles: `Vertex AI User`, `BigQuery Data Editor`, `BigQuery Job User`, `Storage Admin`, `Pub/Sub Editor`, `Compute Admin`, `Cloud Functions Admin`, `Cloud SQL Admin`, `Service Account User`, and `Secret Manager Secret Accessor` (if storing AWS keys in Secret Manager).
-3. **Build & Push Backend Image (from Cloud Shell using repo `Dockerfile`):**
-   Copy your project files (`backend/`, `taas_agent/`, `dataops_agent/`, `terraform_starters/`, `requirements.txt`, `Dockerfile`, `.dockerignore`) into Cloud Shell and run:
-   ```bash
-   gcloud builds submit --project=solar-dialect-264808 \
-     --tag asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v1 .
-   ```
-4. **Deploy Cloud Run Service (GCP Console → Cloud Run → Deploy Container):**
-   - **Container image:** `asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v1`
-   - **Region:** `asia-south1`, **Authentication:** `Allow public access`
-   - **Port:** `8000`, **Memory:** `2 GiB`, **CPU:** `2`, **Request timeout:** `600` seconds
-   - **Scaling:** Min `0`, Max `2`, **Session affinity:** enabled
-   - **Service Account:** `taas-backend-sa`
-   - **Environment variables:**
-     - `GOOGLE_CLOUD_PROJECT=solar-dialect-264808`
-     - `GOOGLE_CLOUD_LOCATION=global`
-     - `VERTEX_AI_LOCATION=global`
-     - `GOOGLE_GENAI_USE_VERTEXAI=TRUE`
-     - `TAAS_DEFAULT_REGION=asia-south2`
-     - `TAAS_STATE_BUCKET=terraform-implementation`
-     - `TAAS_MODEL=gemini-3.5-flash-lite`
-     - `AWS_DEFAULT_REGION=ap-south-1`
-     - `TAAS_AWS_DEFAULT_REGION=ap-south-1`
-5. **Deploying Updates & Verifying Backend + GCS Starter Seeding:**
-   - Whenever you update backend code, build a new tag and roll out traffic to `latest`:
-     ```bash
-     gcloud builds submit --project=solar-dialect-264808 \
-       --tag asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v2 .
-
-     gcloud run deploy taas-backend \
-       --image=asia-south1-docker.pkg.dev/solar-dialect-264808/taas-repo/taas-backend:v2 \
-       --region=asia-south1 \
-       --project=solar-dialect-264808
-
-     # If traffic was previously pinned to an older revision, shift 100% to latest:
-     gcloud run services update-traffic taas-backend \
-       --to-latest --region=asia-south1 --project=solar-dialect-264808
-     ```
-   - Verify `/api/health` and confirm `terraform_starters/` was seeded into GCS:
-     ```bash
-     RUN_URL=$(gcloud run services describe taas-backend --region=asia-south1 --project=solar-dialect-264808 --format="value(status.url)")
-     curl -s "$RUN_URL/api/health"
-     gcloud storage ls gs://terraform-implementation/taas/solar-dialect-264808/terraform_starters/
-     ```
-
-### Part 2: Setup Frontend VM with HTTPS (Repeatable Manual Console + SSH)
-
-1. **Create VM (GCP Console → Compute Engine → VM instances):**
-   - Region/Zone: `asia-south1-a`, Machine type: `e2-small`, OS: Debian 12 or Ubuntu 24.04 LTS.
-   - Check both **Allow HTTP traffic** (`80`) and **Allow HTTPS traffic** (`443`).
-2. **Copy `frontend/` to the VM (e.g., via `gcloud compute scp`) and run inside SSH:**
-   ```bash
-   # Install Caddy (auto-HTTPS + reverse proxy) and Node.js 20
-   sudo apt-get update && sudo apt-get install -y curl caddy
-   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-   sudo apt-get install -y nodejs
-
-   # Build React frontend from your copied frontend/ folder
-   cd ~/frontend
-   npm install && npm run build
-   sudo mkdir -p /var/www/taas && sudo cp -r dist/* /var/www/taas/
-
-   # Enable trusted HTTPS without buying a domain via sslip.io
-   # IMPORTANT: Set Host explicitly without https:// or :443 so Cloud Run does not return Google 404
-   PUBLIC_IP=$(curl -s ifconfig.me)
-   HOST_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
-   CLOUD_RUN_HOST="YOUR-CLOUD-RUN-HOST.a.run.app"
-   sudo tee /etc/caddy/Caddyfile > /dev/null <<EOF
-   ${HOST_DOMAIN} {
-       root * /var/www/taas
-
-       handle /api/* {
-           reverse_proxy https://${CLOUD_RUN_HOST} {
-               header_up Host ${CLOUD_RUN_HOST}
-           }
-       }
-
-       handle {
-           try_files {path} /index.html
-           file_server
-       }
-   }
-   EOF
-
-   sudo systemctl restart caddy
-   curl -i "https://${HOST_DOMAIN}/api/health"
-   echo "Live at: https://${HOST_DOMAIN}"
-   ```
-   *(If `sslip.io` ever hits public CA rate limits after frequent VM recreations, use `<IP>.nip.io` or `tls internal` in Caddy. Whenever you copy frontend changes onto the VM later, run `cd ~/frontend && npm run build && sudo cp -r dist/* /var/www/taas/`.)*
-
-### Part 3: Restarting After Stopping the Frontend VM
-
-- **Cloud Run Backend (`taas-backend`):** Requires no manual restart; Cloud Run scales down to zero when idle and wakes up automatically on the next request.
-- **Frontend VM with a Static External IP:** Nothing to run; `caddy.service` starts automatically on boot and serves `/var/www/taas/` at the same `https://<IP-with-dashes>.sslip.io` URL. *(Note: GCP charges a small idle static IP fee while the VM is stopped.)*
-- **Frontend VM with an Ephemeral External IP (default):** Stopping the VM releases its old public IP, and starting it assigns a new IP. SSH into the VM after starting it and update `/etc/caddy/Caddyfile` to match the new `sslip.io` hostname:
-  ```bash
-  PUBLIC_IP=$(curl -s ifconfig.me)
-  HOST_DOMAIN="${PUBLIC_IP//./-}.sslip.io"
-  CLOUD_RUN_HOST="YOUR-CLOUD-RUN-HOST.a.run.app"
-
-  sudo tee /etc/caddy/Caddyfile > /dev/null <<EOF
-  ${HOST_DOMAIN} {
-      root * /var/www/taas
-
-      handle /api/* {
-          reverse_proxy https://${CLOUD_RUN_HOST} {
-              header_up Host ${CLOUD_RUN_HOST}
-          }
-      }
-
-      handle {
-          try_files {path} /index.html
-          file_server
-      }
-  }
-  EOF
-
-  sudo systemctl restart caddy
-  curl -i "https://${HOST_DOMAIN}/api/health"
-  echo "Frontend live at: https://${HOST_DOMAIN}"
-  ```
 
 📌 Final Notes
 
