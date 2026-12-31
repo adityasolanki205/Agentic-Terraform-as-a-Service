@@ -4,9 +4,9 @@
 
 ## Demo Video
 
-> **TODO (Demo Video Placeholder):** Open `README.md` in GitHub's web editor, delete this block, and drag-and-drop `Videos/Taas_Dataops_github_preview.mp4` here to render the inline video player (or replace with a YouTube / GitHub Release link).
 
-<!-- Drag & drop Videos/Taas_Dataops_github_preview.mp4 right below this line inside GitHub's README editor -->
+https://github.com/user-attachments/assets/a5ba4efe-a582-462a-b996-12a4b29b2b06
+
 
 ## Key Features
 
