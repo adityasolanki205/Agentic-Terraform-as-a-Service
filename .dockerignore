@@ -13,5 +13,5 @@ artifacts/
 *.tfstate
 *.tfstate.*
 *.tfplan
-.terraform/
+*.terraform/
 *.log
