@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentic Cloud &amp; DataOps Studio - Outro</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F8FAFC;
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(37, 99, 235, 0.08), transparent 42%),
+        radial-gradient(circle at 85% 85%, rgba(124, 58, 237, 0.075), transparent 42%);
+      color: #0F172A;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .stage {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 4vw;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 1.15rem;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      color: #2563EB;
+      font-size: clamp(0.85rem, 1.15vw, 1.12rem);
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+      margin-bottom: clamp(1.4rem, 2.4vw, 2.4rem);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+
+    .eyebrow.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .headline {
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      font-size: clamp(2.4rem, 5.1vw, 5.1rem);
+      min-height: 3.7em;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.14em;
+    }
+
+    .line-dark { color: #0F172A; }
+
+    .line-gradient {
+      background: linear-gradient(135deg, #2563EB 0%, #4F46E5 48%, #7C3AED 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subpills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.75rem;
+      max-width: min(840px, 86vw);
+      margin-top: clamp(1.5rem, 2.6vw, 2.6rem);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.5s ease, transform 0.5s ease;
+    }
+
+    .subpills.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .pill {
+      padding: 0.52rem 1.1rem;
+      border-radius: 999px;
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      color: #475569;
+      font-size: clamp(0.85rem, 1.08vw, 1.06rem);
+      font-weight: 500;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    }
+
+    .cta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55rem;
+      margin-top: clamp(1.1rem, 1.9vw, 1.9rem);
+      padding: 0.6rem 1.35rem;
+      border-radius: 999px;
+      background: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      color: #1D4ED8;
+      font-family: 'JetBrains Mono', 'Consolas', monospace;
+      font-size: clamp(0.82rem, 1.05vw, 1.04rem);
+      font-weight: 600;
+      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.08);
+      opacity: 0;
+      transform: translateY(10px);
+      transition: opacity 0.5s ease 0.15s, transform 0.5s ease 0.15s;
+    }
+
+    .cta-pill.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    @keyframes blinkCaret {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+
+    .caret {
+      display: inline-block;
+      width: 0.07em;
+      height: 0.9em;
+      background: #2563EB;
+      margin-left: 0.08em;
+      vertical-align: -0.08em;
+      border-radius: 3px;
+      animation: blinkCaret 0.85s infinite;
+    }
+  </style>
+</head>
+<body>
+  <main class="stage">
+    <div id="eyebrow" class="eyebrow">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+      </svg>
+      <span>THANKS FOR WATCHING</span>
+    </div>
+
+    <h1 class="headline">
+      <div id="line1" class="line-dark"></div>
+      <div id="line2" class="line-gradient"></div>
+      <div id="line3"></div>
+    </h1>
+
+    <div id="subpills" class="subpills">
+      <span class="pill">Vertex AI Gemini</span>
+      <span class="pill">Google ADK</span>
+      <span class="pill">Terraform</span>
+      <span class="pill">BigQuery</span>
+      <span class="pill">Cloud Run</span>
+      <span class="pill">GCS</span>
+    </div>
+
+    <div id="ctaPill" class="cta-pill">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
+      </svg>
+      <span>github.com/adityasolanki205/Agentic-Terraform-as-a-Service</span>
+    </div>
+  </main>
+
+  <script>
+    (function runOutro() {
+      const eyebrow = document.getElementById('eyebrow');
+      const subpills = document.getElementById('subpills');
+      const ctaPill = document.getElementById('ctaPill');
+      const l1 = document.getElementById('line1');
+      const l2 = document.getElementById('line2');
+      const l3 = document.getElementById('line3');
+
+      const t1 = 'One Unified Studio';
+      const t2 = 'Multi-Cloud IaC';
+      const t3Prefix = '& ';
+      const t3Accent = 'Live DataOps';
+      const t3Total = t3Prefix + t3Accent;
+
+      let step = 0;
+      const total = t1.length + t2.length + t3Total.length;
+
+      setTimeout(() => eyebrow.classList.add('visible'), 150);
+
+      function tick() {
+        step++;
+        const caret = '<span class="caret"></span>';
+        if (step <= t1.length) {
+          l1.innerHTML = t1.slice(0, step) + caret;
+        } else if (step <= t1.length + t2.length) {
+          l1.textContent = t1;
+          l2.innerHTML = t2.slice(0, step - t1.length) + caret;
+        } else {
+          l1.textContent = t1;
+          l2.textContent = t2;
+          const k = step - t1.length - t2.length;
+          const typed3 = t3Total.slice(0, k);
+          if (k <= t3Prefix.length) {
+            l3.innerHTML = `<span style="color:#0F172A;">${typed3}</span>${caret}`;
+          } else {
+            const accentPart = typed3.slice(t3Prefix.length);
+            l3.innerHTML = `<span style="color:#0F172A;">&amp; </span><span style="color:#7C3AED;">${accentPart}</span>${caret}`;
+          }
+        }
+
+        if (step < total) {
+          setTimeout(tick, 32);
+        } else {
+          setTimeout(() => {
+            subpills.classList.add('visible');
+            ctaPill.classList.add('visible');
+          }, 200);
+        }
+      }
+
+      setTimeout(tick, 320);
+    })();
+  </script>
+</body>
+</html>
