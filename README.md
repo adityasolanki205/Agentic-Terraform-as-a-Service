@@ -5,7 +5,7 @@
 ## Demo Video
 
 
-https://github.com/user-attachments/assets/a5ba4efe-a582-462a-b996-12a4b29b2b06
+https://github.com/user-attachments/assets/76d541fb-01a9-4bcc-bf7b-df9c1bc7c106
 
 
 ## Key Features
