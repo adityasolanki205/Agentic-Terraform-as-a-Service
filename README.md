@@ -1,4 +1,4 @@
-# Agentic Terraform-as-a-Service (TaaS) and Agentic Dataops
+# Agentic Terraform-as-a-Service and Agentic DataOps
 
 **Agentic Terraform-as-a-Service (TaaS)** is an **AI-powered, multi-cloud infrastructure provisioning workspace** designed for Cloud Platform Engineers and SREs. It combines **Google Agent Development Kit (ADK)**, **Vertex AI Gemini**, **deterministic Terraform pipelines**, **versioned remote state on Google Cloud Storage (GCS)**, and an interactive **React + FastAPI Studio UI** to provision, customize, verify, deactivate, and recreate **GCP and AWS** infrastructure safely. Alongside TaaS Studio, the platform integrates **Agentic DataOps** (ServiceNow ITSM analytics on BigQuery) inside one web workspace.
 
